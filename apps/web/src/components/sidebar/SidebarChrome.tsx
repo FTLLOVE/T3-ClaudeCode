@@ -130,7 +130,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       >
         <div className="flex shrink-0 items-center gap-1">
           {!LOCAL_CUSTOM_DESKTOP ? <SidebarBrand onBackdrop={backdropVariant !== null} /> : null}
-          {isElectron ? (
+          {isElectron && !LOCAL_CUSTOM_DESKTOP ? (
             <div className="hidden items-center md:flex">
               <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
               <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useGT } from "gt-react";
+import { useGT, useLocale } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
   useEffect,
@@ -65,6 +65,7 @@ import {
   readLocalDesktopZoomFactor,
   subscribeToLocalDesktopZoom,
 } from "../localCustom";
+import { isZhLocale } from "../localCustomI18n";
 import {
   LocalCreateProjectDialogHost,
   LocalProjectsWorkspace,
@@ -403,6 +404,23 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
     () => (node: HTMLDivElement | null) =>
       node === null ? undefined : registerAppShellCommands(router, node),
   );
+  const isZh = isZhLocale(useLocale());
+  const sidebarToggleLabel = LOCAL_CUSTOM_DESKTOP
+    ? isSidebarVisible
+      ? isZh
+        ? "隐藏侧边栏"
+        : "Hide sidebar"
+      : isZh
+        ? "显示侧边栏"
+        : "Show sidebar"
+    : gt("Toggle main sidebar");
+  const sidebarToggleTooltip = LOCAL_CUSTOM_DESKTOP
+    ? shortcutLabel
+      ? `${sidebarToggleLabel} (${shortcutLabel})`
+      : sidebarToggleLabel
+    : shortcutLabel
+      ? gt("Toggle main sidebar ({shortcut})", { shortcut: shortcutLabel })
+      : gt("Toggle main sidebar");
 
   return (
     <div
@@ -413,7 +431,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       )}
       data-sidebar-control=""
     >
-      {showSidebar && !LOCAL_CUSTOM_DESKTOP ? (
+      {showSidebar ? (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -423,15 +441,11 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
                   "pointer-events-auto",
                   isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
                 )}
-                aria-label={gt("Toggle main sidebar")}
+                aria-label={sidebarToggleLabel}
               />
             }
           />
-          <TooltipPopup side="bottom">
-            {shortcutLabel
-              ? gt("Toggle main sidebar ({shortcut})", { shortcut: shortcutLabel })
-              : gt("Toggle main sidebar")}
-          </TooltipPopup>
+          <TooltipPopup side="bottom">{sidebarToggleTooltip}</TooltipPopup>
         </Tooltip>
       ) : null}
     </div>
