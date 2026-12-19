@@ -31,7 +31,7 @@ jobs:
       matrix:
         include:
           - { os: windows-2025, platform: win, arch: x64, target: nsis, ext: exe }
-          - { os: macos-15, platform: mac, arch: arm64, target: dmg, ext: dmg }
+          - { os: macos-26, platform: mac, arch: arm64, target: dmg, ext: dmg }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
