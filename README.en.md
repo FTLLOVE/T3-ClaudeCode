@@ -1,6 +1,6 @@
-# T3 Code Custom
+# T3-ClaudeCode
 
-[简体中文](README.md) · **English**　｜　[Download installers](https://github.com/FTLLOVE/t3-code-custom/releases/latest) · [Releases](https://github.com/FTLLOVE/t3-code-custom/releases) · [Upstream](https://github.com/pingdotgg/t3code)
+[简体中文](README.md) · **English**　｜　[Download installers](https://github.com/FTLLOVE/T3-ClaudeCode/releases/latest) · [Releases](https://github.com/FTLLOVE/T3-ClaudeCode/releases) · [Upstream](https://github.com/pingdotgg/t3code)
 
 An unofficial desktop edition of T3 Code inspired by the conversation layout, typography and collapsible activity in Claude Desktop. Keep T3 Code’s projects, terminal and code review tools while using the same reading preferences across Codex, Claude Code and Gemini.
 
@@ -49,7 +49,7 @@ Right-click the status bar below the composer and select **Detailed reply once**
 
 ## Install or move to another Mac
 
-Sign in with repository access, open [Releases](https://github.com/FTLLOVE/t3-code-custom/releases/latest) and verify the installer against `SHA256SUMS.txt` from the same release. Source archives need compilation.
+Open [Releases](https://github.com/FTLLOVE/T3-ClaudeCode/releases/latest) and verify the installer against `SHA256SUMS.txt` from the same release. Source archives need compilation.
 
 | Device            | File ending     | Installation                                                             |
 | ----------------- | --------------- | ------------------------------------------------------------------------ |
@@ -76,7 +76,7 @@ pnpm run dist:desktop:win:x64
 
 ## Automatic releases
 
-[View build history](https://github.com/FTLLOVE/t3-code-custom/actions/workflows/custom-release.yml). After a successful local installation with a matching fingerprint, the maintainer’s Mac syncs eligible desktop, web, server and shared source changes to main. Personal fonts, the custom greeting and runtime data stay local. Installing this app does not enable syncing.
+[View build history](https://github.com/FTLLOVE/T3-ClaudeCode/actions/workflows/custom-release.yml). After a successful local installation with a matching fingerprint, the maintainer’s Mac syncs eligible desktop, web, server and shared source changes to main. Personal fonts, the custom greeting and runtime data stay local. Installing this app does not enable syncing.
 
 A code push to main starts GitHub Actions. Both Windows x64 and Mac arm64 must pass chat regression tests, packaging and artifact checks before a release is published with bilingual notes and SHA-256 checksums. Markdown-only and docs-only pushes skip packaging. Maintainers can run the workflow manually from main. If a job fails, inspect its log. The prior release remains available.
 

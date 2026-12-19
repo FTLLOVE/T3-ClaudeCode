@@ -1,6 +1,6 @@
-# T3 Code Custom
+# T3-ClaudeCode
 
-**简体中文** · [English](README.en.md)　｜　[下载安装包](https://github.com/FTLLOVE/t3-code-custom/releases/latest) · [版本记录](https://github.com/FTLLOVE/t3-code-custom/releases) · [上游项目](https://github.com/pingdotgg/t3code)
+**简体中文** · [English](README.en.md)　｜　[下载安装包](https://github.com/FTLLOVE/T3-ClaudeCode/releases/latest) · [版本记录](https://github.com/FTLLOVE/T3-ClaudeCode/releases) · [上游项目](https://github.com/pingdotgg/t3code)
 
 这是基于 T3 Code 的非官方桌面定制版。对话布局、正文排版和过程折叠参考了 Claude 桌面端，保留 T3 Code 的多模型、项目、终端和代码审阅能力。使用 Codex、Claude Code 或 Gemini 时，都可以用同一套阅读偏好。
 
@@ -49,7 +49,7 @@ _截图来自定制版界面，使用虚构项目与示例对话。分享版采�
 
 ## 安装与换机
 
-登录有权限的 GitHub 账号，打开 [Releases](https://github.com/FTLLOVE/t3-code-custom/releases/latest)，按设备选择安装包。下载同一版本的 `SHA256SUMS.txt` 核对校验值。Source code 压缩包需要自行编译。
+打开 [Releases](https://github.com/FTLLOVE/T3-ClaudeCode/releases/latest)，按设备选择安装包。下载同一版本的 `SHA256SUMS.txt` 核对校验值。Source code 压缩包需要自行编译。
 
 | 设备           | 文件结尾        | 安装方式                                           |
 | -------------- | --------------- | -------------------------------------------------- |
@@ -76,7 +76,7 @@ pnpm run dist:desktop:win:x64
 
 ## 自动发布
 
-[查看构建记录](https://github.com/FTLLOVE/t3-code-custom/actions/workflows/custom-release.yml)。本机打包工具在验收成功、安装指纹一致后，将可分享的桌面、网页、服务端与共享包源码变更同步到 main。个人字体、昵称及运行数据不随包迁移。同步工具和本机专用密钥只配置在维护者的 Mac 上，下载应用不会启用同步。
+[查看构建记录](https://github.com/FTLLOVE/T3-ClaudeCode/actions/workflows/custom-release.yml)。本机打包工具在验收成功、安装指纹一致后，将可分享的桌面、网页、服务端与共享包源码变更同步到 main。个人字体、昵称及运行数据不随包迁移。同步工具和本机专用密钥只配置在维护者的 Mac 上，下载应用不会启用同步。
 
 main 收到代码推送时，GitHub Actions 会分别运行聊天回归测试、构建并检查 Windows x64 和 Mac arm64 安装包。两端都通过后才会创建版本、双语说明和 SHA-256 校验文件。纯 Markdown 和文档目录更新不触发打包。可在 Actions 手动选择 main 重新构建，失败时从失败任务的日志排查，上一版仍可下载。
 
