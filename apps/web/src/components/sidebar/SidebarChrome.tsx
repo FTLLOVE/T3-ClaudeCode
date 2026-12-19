@@ -30,7 +30,7 @@ import {
   resolveLocalTaskProgressVisibility,
   setLocalTaskProgressVisibility,
 } from "../chat/localTaskProgressPrefs";
-import { getThemeSnapshot, useTheme } from "../../hooks/useTheme";
+import { getThemeSnapshot, useTheme, waitForDesktopThemeSync } from "../../hooks/useTheme";
 import { getThemeDefinition } from "../../themePalette";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -308,28 +308,56 @@ function LocalSidebarSettingsMenu({
     const preferredLightId = "claude-code-light";
     const preferredDarkId = "one-dark-pro";
     const preferredId = nextAppearance === "dark" ? preferredDarkId : preferredLightId;
-    if (LOCAL_CUSTOM_DESKTOP && getThemeDefinition(preferredId)) {
-      const halves: { light?: string; dark?: string } = {};
-      if (getThemeDefinition(preferredLightId)) halves.light = preferredLightId;
-      if (getThemeDefinition(preferredDarkId)) halves.dark = preferredDarkId;
+    const applyNextTheme = () => {
+      if (LOCAL_CUSTOM_DESKTOP && getThemeDefinition(preferredId)) {
+        const halves: { light?: string; dark?: string } = {};
+        if (getThemeDefinition(preferredLightId)) halves.light = preferredLightId;
+        if (getThemeDefinition(preferredDarkId)) halves.dark = preferredDarkId;
+        switchThemeAppearance({
+          theme: preferredId,
+          appearanceMode: nextAppearance,
+          halves,
+        });
+        return;
+      }
+      const needsExplicitTheme = theme === "light" || theme === "dark";
       switchThemeAppearance({
-        theme: preferredId,
         appearanceMode: nextAppearance,
-        halves,
+        ...(needsExplicitTheme ? { theme: nextAppearance } : {}),
+      });
+      if (getThemeSnapshot().resolvedTheme !== nextAppearance) {
+        switchThemeAppearance({
+          theme: nextAppearance,
+          appearanceMode: nextAppearance,
+        });
+      }
+    };
+
+    const doc = typeof document !== "undefined" ? document : null;
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (
+      doc &&
+      typeof doc.startViewTransition === "function" &&
+      !prefersReducedMotion &&
+      doc.documentElement.dataset.themePageTurn !== "true"
+    ) {
+      const root = doc.documentElement;
+      root.dataset.themePageTurn = "true";
+      const transition = doc.startViewTransition(() => {
+        applyNextTheme();
+      });
+      void transition.finished.finally(() => {
+        void waitForDesktopThemeSync(150).finally(() => {
+          delete root.dataset.themePageTurn;
+        });
       });
       return;
     }
-    const needsExplicitTheme = theme === "light" || theme === "dark";
-    switchThemeAppearance({
-      appearanceMode: nextAppearance,
-      ...(needsExplicitTheme ? { theme: nextAppearance } : {}),
-    });
-    if (getThemeSnapshot().resolvedTheme !== nextAppearance) {
-      switchThemeAppearance({
-        theme: nextAppearance,
-        appearanceMode: nextAppearance,
-      });
-    }
+
+    applyNextTheme();
   };
 
   return (

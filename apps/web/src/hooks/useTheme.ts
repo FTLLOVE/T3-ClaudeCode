@@ -127,6 +127,7 @@ let listeners: Array<() => void> = [];
 let lastSnapshot: ThemeSnapshot | null = null;
 let snapshotStale = true;
 let lastDesktopTheme: "light" | "dark" | "system" | null = null;
+let pendingDesktopThemeSync: Promise<void> | null = null;
 let lastAppliedTheme: Omit<ThemeSnapshot, "resolvedTheme"> | null = null;
 let themeStorageReadFailure: ThemeStorageError | null = null;
 let transitionRestoreFrame1: number | null = null;
@@ -390,8 +391,14 @@ function syncDesktopTheme(
   }
 
   lastDesktopTheme = desktopTheme;
-  void syncDesktopThemePreference(bridge, theme, followSystem, appearanceMode, halves).catch(
-    (cause: unknown) => {
+  const syncPromise = syncDesktopThemePreference(
+    bridge,
+    theme,
+    followSystem,
+    appearanceMode,
+    halves,
+  )
+    .catch((cause: unknown) => {
       const error = isDesktopThemeSyncError(cause)
         ? cause
         : new DesktopThemeSyncError({ theme, cause });
@@ -402,8 +409,24 @@ function syncDesktopTheme(
       if (lastDesktopTheme === desktopTheme) {
         lastDesktopTheme = null;
       }
-    },
-  );
+    })
+    .finally(() => {
+      if (pendingDesktopThemeSync === syncPromise) {
+        pendingDesktopThemeSync = null;
+      }
+    });
+  pendingDesktopThemeSync = syncPromise;
+}
+
+export async function waitForDesktopThemeSync(timeoutMs = 150): Promise<void> {
+  const pending = pendingDesktopThemeSync;
+  if (!pending) return;
+  await Promise.race([
+    pending,
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, timeoutMs);
+    }),
+  ]);
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {

@@ -24,6 +24,32 @@ html[data-mobile-composer-route-transition="true"]::view-transition-new(root) {
   animation: none;
 }
 
+/* Theme switch page-turn reveal sweeping diagonally from bottom-left to right. */
+html[data-theme-page-turn="true"]::view-transition-group(root) {
+  animation: none;
+}
+
+html[data-theme-page-turn="true"]::view-transition-old(root) {
+  animation: none;
+  mix-blend-mode: normal;
+  z-index: 1;
+}
+
+html[data-theme-page-turn="true"]::view-transition-new(root) {
+  mix-blend-mode: normal;
+  z-index: 2;
+  animation: t3-theme-page-turn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes t3-theme-page-turn {
+  from {
+    clip-path: polygon(-45% 0%, -45% 0%, 0% 100%, -45% 100%);
+  }
+  to {
+    clip-path: polygon(-45% 0%, 100% 0%, 145% 100%, -45% 100%);
+  }
+}
+
 html[data-mobile-composer-route-transition="true"]::view-transition-group(t3-mobile-composer) {
   animation-duration: var(--mobile-composer-transition-duration);
   animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
@@ -3392,6 +3418,20 @@ html.electron:not(.electron-windows).dark[data-local-custom-desktop] [data-app-s
     transparent
   ) !important;
   --sidebar-stage-fade: transparent !important;
+}
+
+/* Keep sidebar surfaces fully opaque during the theme page-turn View Transition so
+   macOS NSVisualEffectView flipping asynchronously underneath cannot bleed through and flash. */
+html.electron:not(.electron-windows):not(.dark)[data-local-custom-desktop][data-theme-page-turn="true"],
+html.electron:not(.electron-windows):not(.dark)[data-local-custom-desktop][data-theme-page-turn="true"]
+  [data-app-sidebar] {
+  --sidebar: #eeeeef !important;
+}
+
+html.electron:not(.electron-windows).dark[data-local-custom-desktop][data-theme-page-turn="true"],
+html.electron:not(.electron-windows).dark[data-local-custom-desktop][data-theme-page-turn="true"]
+  [data-app-sidebar] {
+  --sidebar: color-mix(in srgb, var(--app-theme-canvas, #272c34) 76%, #0b0d11) !important;
 }
 
 .local-sidebar-top-menu {

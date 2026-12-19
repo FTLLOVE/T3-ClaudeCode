@@ -413,7 +413,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       )}
       data-sidebar-control=""
     >
-      {showSidebar ? (
+      {showSidebar && !LOCAL_CUSTOM_DESKTOP ? (
         <Tooltip>
           <TooltipTrigger
             render={
