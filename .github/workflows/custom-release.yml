@@ -56,12 +56,21 @@ jobs:
       - name: Check chat preferences and progress
         working-directory: apps/web
         run: vp test run src/components/chat/LocalClaudeCodeUx.test.ts src/components/chat/LocalTimelineTaskCard.test.ts src/components/chat/localTaskProgressPrefs.test.ts src/lib/composerContextRecords.test.ts
+      - name: Cache Windows resource monitor
+        if: runner.os == 'Windows'
+        id: monitor
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: native/resource-monitor/target/x86_64-pc-windows-msvc/release/t3-resource-monitor.exe
+          key: resource-monitor-x64-${{ hashFiles('native/resource-monitor/**', '.cargo/config.toml') }}
       - name: Build native Windows resource monitor
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ('${{ steps.monitor.outputs.cache-hit }}' -ne 'true') {
+            cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
           "T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR=true" >> $env:GITHUB_ENV
       - name: Package and validate desktop
         shell: bash
@@ -80,6 +89,12 @@ jobs:
           $proc = Start-Process -FilePath $installer -ArgumentList '/S',"/D=$dest" -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "Installer exited $($proc.ExitCode)" }
           $exe = Join-Path $dest 't3-claudecode.exe'
+          if (!(Test-Path $exe)) {
+            $installed = @(Get-ChildItem "$env:LOCALAPPDATA/Programs" -Filter t3-claudecode.exe -File -Recurse)
+            if ($installed.Count -ne 1) { throw 'Cannot identify the installed executable' }
+            $exe = $installed[0].FullName
+            $dest = $installed[0].DirectoryName
+          }
           if (!(Test-Path $exe) -or !(Test-Path "$dest/resources/app.asar")) { throw 'Missing installed payload' }
           $env:ELECTRON_RUN_AS_NODE = '1'
           $env:T3CODE_HOME = Join-Path $env:RUNNER_TEMP 'test-home'

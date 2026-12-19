@@ -10,6 +10,11 @@ module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => 
     console.log(`[server-compile-cache] Skipping unsupported target ${electronPlatformName}`);
     return;
   }
+  // Native Windows builds would add one loose file per server chunk to the NSIS payload.
+  if (electronPlatformName === "win32" && process.env.VITE_T3_LOCAL_CUSTOM === "1") {
+    console.log("[server-compile-cache] Using the runtime cache on custom Windows builds");
+    return;
+  }
   // Generating the cache runs the bundle, and a PR preview's bundle must never run next to signing secrets.
   if (process.env.T3CODE_DESKTOP_UNTRUSTED_BUNDLE === "true") {
     console.log("[server-compile-cache] Skipping untrusted bundle");
