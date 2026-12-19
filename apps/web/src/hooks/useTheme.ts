@@ -129,6 +129,8 @@ let snapshotStale = true;
 let lastDesktopTheme: "light" | "dark" | "system" | null = null;
 let lastAppliedTheme: Omit<ThemeSnapshot, "resolvedTheme"> | null = null;
 let themeStorageReadFailure: ThemeStorageError | null = null;
+let transitionRestoreFrame1: number | null = null;
+let transitionRestoreFrame2: number | null = null;
 
 function emitChange() {
   snapshotStale = true;
@@ -324,6 +326,14 @@ function applyTheme(theme: Theme, { suppressTransitions = false, preservePreview
   }
 
   if (suppressTransitions) {
+    if (transitionRestoreFrame1 !== null) {
+      cancelAnimationFrame(transitionRestoreFrame1);
+      transitionRestoreFrame1 = null;
+    }
+    if (transitionRestoreFrame2 !== null) {
+      cancelAnimationFrame(transitionRestoreFrame2);
+      transitionRestoreFrame2 = null;
+    }
     document.documentElement.classList.add("no-transitions");
   }
   const resolvedAppearance = resolveThemeAppearance(
@@ -339,10 +349,15 @@ function applyTheme(theme: Theme, { suppressTransitions = false, preservePreview
   syncBrowserChromeTheme();
   syncDesktopTheme(theme, followSystem, appearanceMode);
   if (suppressTransitions) {
-    // Force a reflow so the no-transitions class takes effect before removal
+    // Force a reflow and wait two animation frames so the switched theme paints
+    // completely before CSS transitions are re-enabled.
     void document.documentElement.offsetHeight;
-    requestAnimationFrame(() => {
-      document.documentElement.classList.remove("no-transitions");
+    transitionRestoreFrame1 = requestAnimationFrame(() => {
+      transitionRestoreFrame1 = null;
+      transitionRestoreFrame2 = requestAnimationFrame(() => {
+        transitionRestoreFrame2 = null;
+        document.documentElement.classList.remove("no-transitions");
+      });
     });
   }
 }
@@ -632,6 +647,86 @@ function clearThemeHalves(): boolean {
   return true;
 }
 
+export function switchThemeAppearance(options: {
+  theme?: Theme;
+  appearanceMode: ThemePreferenceMode;
+  halves?: { light?: string | null; dark?: string | null } | null;
+}): boolean {
+  if (typeof window === "undefined") return false;
+  const previousThemeRaw = (() => {
+    try {
+      return window.localStorage.getItem(STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  })();
+  const previousModeRaw = (() => {
+    try {
+      return window.localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  })();
+  const previousHalvesRaw = (() => {
+    try {
+      return window.localStorage.getItem(THEME_HALVES_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  })();
+
+  try {
+    writeAppearanceModePreference(options.appearanceMode);
+    if (options.halves === null) {
+      window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
+    } else if (options.halves !== undefined) {
+      const nextHalves: { light?: string; dark?: string } = { ...readStoredThemeHalvesRaw() };
+      for (const appearance of ["light", "dark"] as const) {
+        const value = options.halves[appearance];
+        if (value === null) delete nextHalves[appearance];
+        else if (typeof value === "string") nextHalves[appearance] = value;
+      }
+      if (nextHalves.light === undefined && nextHalves.dark === undefined) {
+        window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(THEME_HALVES_STORAGE_KEY, JSON.stringify(nextHalves));
+      }
+    }
+    if (options.theme !== undefined) {
+      writeThemePreference(options.theme);
+    }
+  } catch (cause) {
+    try {
+      if (previousThemeRaw === null) window.localStorage.removeItem(STORAGE_KEY);
+      else window.localStorage.setItem(STORAGE_KEY, previousThemeRaw);
+      if (previousModeRaw === null) window.localStorage.removeItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
+      else window.localStorage.setItem(THEME_APPEARANCE_MODE_STORAGE_KEY, previousModeRaw);
+      if (previousHalvesRaw === null) window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
+      else window.localStorage.setItem(THEME_HALVES_STORAGE_KEY, previousHalvesRaw);
+    } catch {}
+    const error = isThemeStorageError(cause)
+      ? cause
+      : new ThemeStorageError({
+          operation: "write",
+          storageKey: STORAGE_KEY,
+          theme: options.theme,
+          cause,
+        });
+    console.error(error.message, {
+      operation: error.operation,
+      storageKey: error.storageKey,
+      theme: options.theme,
+      ...safeErrorLogAttributes(error),
+    });
+    return false;
+  }
+
+  themeStorageReadFailure = null;
+  applyTheme(options.theme ?? getStored(), { suppressTransitions: true });
+  emitChange();
+  return true;
+}
+
 export function refreshTheme({ preservePreview = false } = {}): void {
   if (typeof window === "undefined") return;
   lastAppliedTheme = null;
@@ -657,6 +752,7 @@ export function useTheme() {
     theme,
     setTheme,
     setAppearanceMode,
+    switchThemeAppearance,
     setFollowSystem,
     setThemeHalf,
     clearThemeHalves,

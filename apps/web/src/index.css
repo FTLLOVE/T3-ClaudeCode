@@ -3369,19 +3369,28 @@ html.electron:not(.electron-windows):not(.dark)[data-local-custom-desktop] [data
   --sidebar-stage-fade: transparent !important;
 }
 
-/* Dark vibrancy on macOS lifts bright windows behind the app toward #505256;
-   an 80% deep charcoal tint preserves subtle glass warmth while keeping the sidebar rich dark. */
+/* Dark vibrancy on macOS: derive a slightly deeper slate tone from the active dark canvas
+   (e.g. #272c34 -> ~#20252c) at 90% opacity so the sidebar avoids harsh near-black while
+   keeping clear visual separation and subtle frosted-glass depth. */
 html.electron:not(.electron-windows).dark[data-local-custom-desktop] {
-  --sidebar: rgba(24, 24, 26, 0.8) !important;
+  --sidebar: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--app-theme-canvas, #272c34) 76%, #0b0d11) 90%,
+    transparent
+  ) !important;
   --sidebar-stage-fade: transparent !important;
-  --sb-hover-bg: rgba(255, 255, 255, 0.075);
-  --sb-active-bg: rgba(255, 255, 255, 0.13);
-  --sb-control-hover-bg: rgba(255, 255, 255, 0.08);
+  --sb-hover-bg: rgba(255, 255, 255, 0.065);
+  --sb-active-bg: rgba(255, 255, 255, 0.12);
+  --sb-control-hover-bg: rgba(255, 255, 255, 0.075);
   --sb-divider: rgba(255, 255, 255, 0.08);
 }
 
 html.electron:not(.electron-windows).dark[data-local-custom-desktop] [data-app-sidebar] {
-  --sidebar: rgba(24, 24, 26, 0.8) !important;
+  --sidebar: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--app-theme-canvas, #272c34) 76%, #0b0d11) 90%,
+    transparent
+  ) !important;
   --sidebar-stage-fade: transparent !important;
 }
 

@@ -300,7 +300,7 @@ function LocalSidebarSettingsMenu({
   const activeLocale = useLocale();
   const isZh = isZhLocale(activeLocale);
   const selectedLanguage = SUPPORTED_LOCALES.includes(language) ? language : activeLocale;
-  const { theme, resolvedTheme, setAppearanceMode, setTheme, setThemeHalf } = useTheme();
+  const { theme, resolvedTheme, switchThemeAppearance } = useTheme();
   const isDark = resolvedTheme === "dark";
 
   const handleToggleTheme = () => {
@@ -309,20 +309,26 @@ function LocalSidebarSettingsMenu({
     const preferredDarkId = "one-dark-pro";
     const preferredId = nextAppearance === "dark" ? preferredDarkId : preferredLightId;
     if (LOCAL_CUSTOM_DESKTOP && getThemeDefinition(preferredId)) {
-      setTheme(preferredId);
-      if (getThemeDefinition(preferredLightId)) setThemeHalf("light", preferredLightId);
-      if (getThemeDefinition(preferredDarkId)) setThemeHalf("dark", preferredDarkId);
-      setAppearanceMode(nextAppearance);
+      const halves: { light?: string; dark?: string } = {};
+      if (getThemeDefinition(preferredLightId)) halves.light = preferredLightId;
+      if (getThemeDefinition(preferredDarkId)) halves.dark = preferredDarkId;
+      switchThemeAppearance({
+        theme: preferredId,
+        appearanceMode: nextAppearance,
+        halves,
+      });
       return;
     }
-    setAppearanceMode(nextAppearance);
-    if (
-      theme === "light" ||
-      theme === "dark" ||
-      getThemeSnapshot().resolvedTheme !== nextAppearance
-    ) {
-      setTheme(nextAppearance);
-      setAppearanceMode(nextAppearance);
+    const needsExplicitTheme = theme === "light" || theme === "dark";
+    switchThemeAppearance({
+      appearanceMode: nextAppearance,
+      ...(needsExplicitTheme ? { theme: nextAppearance } : {}),
+    });
+    if (getThemeSnapshot().resolvedTheme !== nextAppearance) {
+      switchThemeAppearance({
+        theme: nextAppearance,
+        appearanceMode: nextAppearance,
+      });
     }
   };
 
