@@ -1,6 +1,6 @@
 # T3 Code Custom
 
-[简体中文](README.md) · **English**　｜　[Download for Mac](https://github.com/FTLLOVE/t3-code-custom/releases/latest) · [Releases](https://github.com/FTLLOVE/t3-code-custom/releases) · [Upstream](https://github.com/pingdotgg/t3code)
+[简体中文](README.md) · **English**　｜　[Download installers](https://github.com/FTLLOVE/t3-code-custom/releases/latest) · [Releases](https://github.com/FTLLOVE/t3-code-custom/releases) · [Upstream](https://github.com/pingdotgg/t3code)
 
 An unofficial desktop edition of T3 Code inspired by the conversation layout, typography and collapsible activity in Claude Desktop. Keep T3 Code’s projects, terminal and code review tools while using the same reading preferences across Codex, Claude Code and Gemini.
 
@@ -49,26 +49,37 @@ Right-click the status bar below the composer and select **Detailed reply once**
 
 ## Install or move to another Mac
 
-**The current download is for Apple silicon Macs.** Sign in to GitHub with repository access. Download the file ending in `mac-arm64.dmg` from [Releases](https://github.com/FTLLOVE/t3-code-custom/releases/latest), verify its SHA-256 against the attached checksum, open the image and drag the app to Applications. The source archives require a build.
+Sign in with repository access, open [Releases](https://github.com/FTLLOVE/t3-code-custom/releases/latest) and verify the installer against `SHA256SUMS.txt` from the same release. Source archives need compilation.
 
-The app is ad hoc signed and has no Apple Developer ID signature or notarization. macOS may block launch. Follow your device’s security policy. Install and sign in to your own model clients. The download excludes personal accounts, projects, conversations and preferences. Other T3 editions may share local data, so quit them and back up your data before switching.
+| Device            | File ending     | Installation                                                             |
+| ----------------- | --------------- | ------------------------------------------------------------------------ |
+| Windows x64       | `win-x64.exe`   | Run the installer. Uses the native backend without a bundled WSL runtime |
+| Apple silicon Mac | `mac-arm64.dmg` | Open the image and drag the app to Applications                          |
+
+These builds lack a publisher signature and Apple notarization. Your OS may block launch. Follow your device’s security policy. Install and sign in to your own providers. Back up your data and quit other T3 editions before switching, as they may share the same data directory. The installer contains no personal logins or chats.
 
 ## Builds and updates
 
-Use the Node.js and pnpm versions in [package.json](package.json) and follow the [development guide](docs/operations/development.md) for Rust and platform tools. On Mac, install Xcode Command Line Tools.
+Use the Node.js and pnpm versions in [package.json](package.json) and follow the [development guide](docs/operations/development.md) for Rust and platform tools. The native Mac speech helper requires Xcode 26 or later.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm run release:local-custom
 ```
 
-Windows x64 and ARM64 have NSIS build targets. The custom installers remain unverified. Start with x64 and check installation, launch, terminal, provider login, paths and uninstall. After installing dependencies, run this in Windows PowerShell.
+Windows x64 builds require Python 3, Rust, Visual Studio C++ tools and the Windows SDK. See the [prerequisites](docs/operations/development.md#windows-installer-prerequisites). After installing dependencies, run this in PowerShell. Windows ARM64 is not published yet.
 
 ```powershell
 $env:VITE_T3_LOCAL_CUSTOM = "1"
 pnpm run dist:desktop:win:x64
 ```
 
-The first release packages the rebuilt client and server inside a previously verified Mac shell. Icons and signatures may differ on a full rebuild. Releases are currently manual. Get updates from Releases. The upstream workflows are archived in `.github/upstream-workflows` and do not run automatically.
+## Automatic releases
+
+[View build history](https://github.com/FTLLOVE/t3-code-custom/actions/workflows/custom-release.yml). After a successful local installation with a matching fingerprint, the maintainer’s Mac syncs eligible desktop, web, server and shared source changes to main. Personal fonts, the custom greeting and runtime data stay local. Installing this app does not enable syncing.
+
+A code push to main starts GitHub Actions. Both Windows x64 and Mac arm64 must pass chat regression tests, packaging and artifact checks before a release is published with bilingual notes and SHA-256 checksums. Markdown-only and docs-only pushes skip packaging. Maintainers can run the workflow manually from main. If a job fails, inspect its log. The prior release remains available.
+
+Download updates from Releases. Publication does not force an update on installed clients. Moving the maintainer setup requires separate repository access and local sync configuration.
 
 [Upstream README](UPSTREAM.md) · [User guides](docs/README.md) · [MIT license](LICENSE)

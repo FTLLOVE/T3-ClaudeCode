@@ -1,6 +1,6 @@
 # T3 Code Custom
 
-**简体中文** · [English](README.en.md)　｜　[下载 Mac 版](https://github.com/FTLLOVE/t3-code-custom/releases/latest) · [版本记录](https://github.com/FTLLOVE/t3-code-custom/releases) · [上游项目](https://github.com/pingdotgg/t3code)
+**简体中文** · [English](README.en.md)　｜　[下载安装包](https://github.com/FTLLOVE/t3-code-custom/releases/latest) · [版本记录](https://github.com/FTLLOVE/t3-code-custom/releases) · [上游项目](https://github.com/pingdotgg/t3code)
 
 这是基于 T3 Code 的非官方桌面定制版。对话布局、正文排版和过程折叠参考了 Claude 桌面端，保留 T3 Code 的多模型、项目、终端和代码审阅能力。使用 Codex、Claude Code 或 Gemini 时，都可以用同一套阅读偏好。
 
@@ -49,26 +49,37 @@ _截图来自定制版界面，使用虚构项目与示例对话。分享版采�
 
 ## 安装与换机
 
-**目前提供 Apple 芯片 Mac 安装包。** 登录有仓库权限的 GitHub 账号，从 [Releases](https://github.com/FTLLOVE/t3-code-custom/releases/latest) 下载以 `mac-arm64.dmg` 结尾的文件，核对随附的 SHA-256，再打开映像并拖入「应用程序」。Source code 压缩包供开发者编译。
+登录有权限的 GitHub 账号，打开 [Releases](https://github.com/FTLLOVE/t3-code-custom/releases/latest)，按设备选择安装包。下载同一版本的 `SHA256SUMS.txt` 核对校验值。Source code 压缩包需要自行编译。
 
-安装包使用本地临时签名，未经 Apple 开发者身份签名和公证，macOS 可能阻止启动。请遵循设备安全策略。首次使用请自行安装并登录所需模型客户端。安装包不含个人账号、项目、聊天记录或偏好。其他 T3 版本可能共用本机数据目录，切换前请退出应用并备份数据。
+| 设备           | 文件结尾        | 安装方式                                           |
+| -------------- | --------------- | -------------------------------------------------- |
+| Windows x64    | `win-x64.exe`   | 双击安装，使用原生 Windows 后端。未捆绑 WSL 运行时 |
+| Apple 芯片 Mac | `mac-arm64.dmg` | 打开映像，将应用拖到「应用程序」                   |
+
+安装包没有商业代码签名或 Apple 公证，系统可能拦截。请遵循设备安全策略。首次使用需自行安装并登录模型客户端。不同 T3 版本可能共用本机数据目录，切换前请退出应用并备份。安装包不含个人登录信息和聊天记录。
 
 ## 构建与更新
 
-使用 [项目声明](package.json) 的 Node.js 和 pnpm 版本，参考[开发环境](docs/operations/development.md)准备 Rust 和平台工具链。Mac 需要 Xcode 命令行工具。
+使用 [项目声明](package.json) 的 Node.js 和 pnpm 版本，参考[开发环境](docs/operations/development.md)准备 Rust 和平台工具链。Mac 原生语音组件需要 Xcode 26 或更高版本。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm run release:local-custom
 ```
 
-Windows 有 x64 与 ARM64 的 NSIS 构建入口，尚未验证定制安装包。优先在 Windows x64 上验证安装、启动、终端、模型登录、文件路径和卸载。下例在 Windows PowerShell 中运行，需先安装依赖。
+Windows x64 构建需要 Python 3、Rust、Visual Studio C++ 工具及 Windows SDK。详见[构建要求](docs/operations/development.md#windows-installer-prerequisites)。安装依赖后在 PowerShell 运行以下命令。Windows ARM64 尚未发布。
 
 ```powershell
 $env:VITE_T3_LOCAL_CUSTOM = "1"
 pnpm run dist:desktop:win:x64
 ```
 
-首版将重新构建的客户端与服务端装入已验证的 Mac 桌面外壳。从源码完整构建时图标和签名可能不同。定制版目前手动发布，请通过 Releases 获取更新。上游工作流存放在 `.github/upstream-workflows`，不会自动执行。
+## 自动发布
+
+[查看构建记录](https://github.com/FTLLOVE/t3-code-custom/actions/workflows/custom-release.yml)。本机打包工具在验收成功、安装指纹一致后，将可分享的桌面、网页、服务端与共享包源码变更同步到 main。个人字体、昵称及运行数据不随包迁移。同步工具和本机专用密钥只配置在维护者的 Mac 上，下载应用不会启用同步。
+
+main 收到代码推送时，GitHub Actions 会分别运行聊天回归测试、构建并检查 Windows x64 和 Mac arm64 安装包。两端都通过后才会创建版本、双语说明和 SHA-256 校验文件。纯 Markdown 和文档目录更新不触发打包。可在 Actions 手动选择 main 重新构建，失败时从失败任务的日志排查，上一版仍可下载。
+
+发布不会强制更新已安装的客户端。请从 Releases 下载新版。迁移维护环境时需要单独配置仓库写入权限和本机同步工具。
 
 [上游说明](UPSTREAM.md) · [用户文档](docs/README.md) · [MIT 许可证](LICENSE)
