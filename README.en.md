@@ -8,18 +8,22 @@ An unofficial desktop edition of T3 Code inspired by the conversation layout, ty
 
 _Screenshots show the customized UI with fictional projects and messages. The shared build uses system fonts and a T3 icon, so it can look slightly different from the personal build._
 
-## Read the answer first
+## Choose a transcript view and reply style
 
 Open **Settings → Chat → Activity**. Tool visibility controls what the app displays. Reply style tells the model how much detail you want. You can change either independently.
 
-| Setting               | Fresh install    | What it does                                                                                                                        |
-| --------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Tool calls in chat    | One-line summary | Shows activity and elapsed time. Expand for commands and retries. Other choices include Show all, Hide successful, Hide all and Zen |
-| Reply style           | Conclusion only  | Choose Standard or Detailed for more context. Applies to new requests. Responses can vary by task and model                         |
-| Composer progress bar | On               | Expand, collapse or dismiss the current task. A visible task folds away about two seconds after completion                          |
-| Right sidebar steps   | On               | View the same task list in thread details, independently of the composer                                                            |
+| Setting               | Fresh install   | What it does                                                                                                                                               |
+| --------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tool calls in chat    | Normal          | Keeps progress messages visible and groups related tools. Expand a group to inspect files, commands and output.                                            |
+| Reply style           | Conclusion only | Simple answers aim for 1–3 sentences. Keep verification and risks. Concise and detailed replies omit code and file references unless explicitly requested. |
+| Composer progress bar | On              | Expand, collapse or dismiss the current task. A visible task folds away about two seconds after completion                                                 |
+| Right sidebar steps   | On              | View the same task list in thread details, independently of the composer                                                                                   |
 
-For a quieter chat, keep the first two defaults and turn off both progress switches. Approvals, questions and blocking errors stay visible. A completed answer may have no activity row if there are no tool records to review.
+Open **Transcript view** in the thread title menu to choose Normal, Thinking, Verbose or One-line summary. Press Ctrl+O in the conversation to cycle through the first three views. Thinking shows reasoning the provider shares. Choosing a view restores tool calls if you hid them.
+
+Click a changed file name to review its diff. On wide screens the panel starts at 40% of the workspace and remembers the width you drag it to for that thread.
+
+For a quieter chat, choose One-line summary and Conclusion only and turn off both progress switches. Approvals, questions and blocking errors stay visible. A completed answer may have no activity row if there are no tool records to review.
 
 ![Chat activity settings with the two independent progress switches](docs/screenshots/settings-en.png)
 

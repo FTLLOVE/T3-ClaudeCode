@@ -1,6 +1,7 @@
+import { desktopText } from "~/localCustomI18n";
 import { useLocale } from "gt-react";
 import { PencilIcon, SearchIcon, UnfoldVerticalIcon, WrapTextIcon, XIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { ComposerFileAttachment } from "../../composerDraftStore";
 import { cn } from "../../lib/utils";
@@ -10,8 +11,8 @@ import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useComposerMenuProps } from "./composerEventScope";
 
-export const LOCAL_PASTED_TEXT_LINE_THRESHOLD = 10;
-export const LOCAL_PASTED_TEXT_CHAR_THRESHOLD = 600;
+const LOCAL_PASTED_TEXT_LINE_THRESHOLD = 10;
+const LOCAL_PASTED_TEXT_CHAR_THRESHOLD = 600;
 const SINGLE_LINE_RAW_KEEP_LIMIT = 2_000;
 
 const SUSPECTED_SECRET_REGEX =
@@ -49,7 +50,7 @@ export function shouldFoldLocalPastedText(input: {
 
 export function summarizePastedText(
   rawText: string,
-  fallbackTitle = isActiveLocaleZh() ? "已粘贴文本" : "Pasted text",
+  fallbackTitle = desktopText(isActiveLocaleZh(), "Pasted text"),
 ): PastedTextSummary {
   const normalized = rawText.replace(/\r\n/g, "\n");
   const lines = normalized.length === 0 ? [] : normalized.split("\n");
@@ -66,10 +67,7 @@ export function summarizePastedText(
   };
 }
 
-export function derivePastedCardFileName(
-  rawText: string,
-  fallbackFileName: string,
-): string {
+export function derivePastedCardFileName(rawText: string, fallbackFileName: string): string {
   const summary = summarizePastedText(rawText, "");
   const cleanTitle = summary.firstLine
     .replace(/^[#>*\-\d.\s`]+/, "")
@@ -83,12 +81,12 @@ export function derivePastedCardFileName(
 
 const textSummaryCache = new WeakMap<File, PastedTextSummary>();
 
-export function usePastedFileSummary(
+function usePastedFileSummary(
   file: ComposerFileAttachment,
   fallbackTitle?: string,
 ): PastedTextSummary {
   const isZh = isZhLocale(useLocale());
-  const defaultTitle = fallbackTitle ?? (isZh ? "已粘贴文本" : "Pasted text");
+  const defaultTitle = fallbackTitle ?? desktopText(isZh, "Pasted text");
   const [loaded, setLoaded] = useState<{ fileRef: File | null; summary: PastedTextSummary } | null>(
     () => {
       if (file.file && textSummaryCache.has(file.file)) {
@@ -102,11 +100,7 @@ export function usePastedFileSummary(
   useEffect(() => {
     const blob = file.file;
     if (!blob) return;
-    const cached = textSummaryCache.get(blob);
-    if (cached) {
-      setLoaded((prev) => (prev?.fileRef === blob ? prev : { fileRef: blob, summary: cached }));
-      return;
-    }
+    if (textSummaryCache.has(blob)) return;
     let cancelled = false;
     void blob
       .text()
@@ -122,6 +116,8 @@ export function usePastedFileSummary(
     };
   }, [file.file, file.name]);
 
+  const cached = file.file && textSummaryCache.get(file.file);
+  if (cached) return cached;
   if (loaded && loaded.fileRef === file.file) {
     return loaded.summary;
   }
@@ -163,35 +159,33 @@ export function LocalPastedTextComposerCard({
   return (
     <div
       data-local-pasted-card="true"
-      className="group/paste relative flex w-60 max-w-full shrink-0 flex-col justify-between rounded-xl border border-black/[0.06] bg-[#F3F3F3] px-3 py-2.5 text-left transition-colors hover:border-black/[0.12] dark:border-white/[0.08] dark:bg-[#2B2B2B] dark:hover:border-white/[0.16]"
+      className="group/paste relative flex w-60 max-w-full shrink-0 flex-col justify-between rounded-xl border border-black/6 bg-muted px-3 py-2.5 text-left transition-colors hover:border-black/[0.12] dark:border-white/[0.08] dark:bg-muted dark:hover:border-white/[0.16]"
     >
       <button
         type="button"
         disabled={disabled}
         onClick={() => onEdit(file.id)}
         className="min-w-0 cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
-        aria-label={isZh ? `编辑粘贴内容：${summary.firstLine}` : `Edit pasted text: ${summary.firstLine}`}
+        aria-label={desktopText(isZh, "Edit pasted text: ") + summary.firstLine}
       >
-        <div className="truncate pr-12 text-[13px] font-medium leading-snug text-foreground">
+        <div className="truncate pr-12 text-sm font-medium leading-snug text-foreground">
           {summary.firstLine}
         </div>
-        <div className="mt-1 flex items-center gap-1.5 text-[11.5px] leading-none text-muted-foreground tabular-nums">
+        <div className="mt-1 flex items-center gap-1.5 text-xs leading-none text-muted-foreground tabular-nums">
           <span>
-            {isZh
-              ? `已粘贴 · ${summary.lineCount} 行`
-              : `Pasted · ${summary.lineCount} ${summary.lineCount === 1 ? "line" : "lines"}`}
+            {desktopText(isZh, "Pasted · ") +
+              summary.lineCount +
+              (summary.lineCount === 1 ? desktopText(isZh, " line") : desktopText(isZh, " lines"))}
           </span>
           {summary.hasSuspectedSecret ? (
-            <span
-              className="truncate text-[#B45309] dark:text-[#F59E0B]"
-              title={
-                isZh
-                  ? "检测到疑似密钥或令牌，发送前建议点开核对"
-                  : "Possible secret or token detected; review before sending"
-              }
-            >
-              {isZh ? "· 含疑似密钥" : "· Possible secret"}
-            </span>
+            <Tooltip>
+              <TooltipTrigger render={<span className="truncate text-warning" />}>
+                {desktopText(isZh, "· Possible secret")}
+              </TooltipTrigger>
+              <TooltipPopup>
+                {desktopText(isZh, "Possible secret or token detected; review before sending")}
+              </TooltipPopup>
+            </Tooltip>
           ) : null}
         </div>
       </button>
@@ -204,16 +198,14 @@ export function LocalPastedTextComposerCard({
                 type="button"
                 disabled={disabled}
                 onClick={() => onEdit(file.id)}
-                aria-label={isZh ? "编辑粘贴内容" : "Edit pasted text"}
+                aria-label={desktopText(isZh, "Edit pasted text")}
                 className="flex size-6 cursor-pointer items-center justify-center rounded-full border border-black/[0.08] bg-background text-muted-foreground shadow-2xs transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring dark:border-white/[0.12]"
               />
             }
           >
             <PencilIcon className="size-3" />
           </TooltipTrigger>
-          <TooltipPopup side="top">
-            {isZh ? "编辑 / 预览粘贴内容" : "Edit / preview pasted text"}
-          </TooltipPopup>
+          <TooltipPopup side="top">{desktopText(isZh, "Edit / preview pasted text")}</TooltipPopup>
         </Tooltip>
 
         {onExpandInline ? (
@@ -224,16 +216,14 @@ export function LocalPastedTextComposerCard({
                   type="button"
                   disabled={disabled}
                   onClick={() => void handleExpand()}
-                  aria-label={isZh ? "展开到输入框正文" : "Expand into message"}
+                  aria-label={desktopText(isZh, "Expand into message")}
                   className="hidden size-6 cursor-pointer items-center justify-center rounded-full border border-black/[0.08] bg-background text-muted-foreground shadow-2xs transition-colors hover:text-foreground focus-visible:flex focus-visible:outline-2 focus-visible:outline-ring group-hover/paste:flex dark:border-white/[0.12]"
                 />
               }
             >
               <UnfoldVerticalIcon className="size-3" />
             </TooltipTrigger>
-            <TooltipPopup side="top">
-              {isZh ? "展开回输入框正文" : "Expand into message"}
-            </TooltipPopup>
+            <TooltipPopup side="top">{desktopText(isZh, "Expand into message")}</TooltipPopup>
           </Tooltip>
         ) : null}
 
@@ -244,14 +234,14 @@ export function LocalPastedTextComposerCard({
                 type="button"
                 disabled={disabled}
                 onClick={() => onRemove(file.id)}
-                aria-label={isZh ? "移除粘贴卡片" : "Remove pasted card"}
+                aria-label={desktopText(isZh, "Remove pasted card")}
                 className="flex size-6 cursor-pointer items-center justify-center rounded-full border border-black/[0.08] bg-background text-muted-foreground shadow-2xs transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring dark:border-white/[0.12]"
               />
             }
           >
             <XIcon className="size-3" />
           </TooltipTrigger>
-          <TooltipPopup side="top">{isZh ? "移除" : "Remove"}</TooltipPopup>
+          <TooltipPopup side="top">{desktopText(isZh, "Remove")}</TooltipPopup>
         </Tooltip>
       </div>
     </div>
@@ -275,7 +265,7 @@ export function LocalPastedTextEditDialog({
   const isZh = isZhLocale(locale);
   const composerFloatingLayerProps = useComposerMenuProps();
   const [draftText, setDraftText] = useState("");
-  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [initialLoaded, setInitialLoaded] = useState(!file.file);
   const [useMono, setUseMono] = useState(true);
   const [wordWrap, setWordWrap] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
@@ -284,10 +274,7 @@ export function LocalPastedTextEditDialog({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the pasted Blob contents into local editor state when the dialog opens
   useEffect(() => {
     let cancelled = false;
-    if (!file.file) {
-      setInitialLoaded(true);
-      return;
-    }
+    if (!file.file) return;
     void file.file
       .text()
       .then((text) => {
@@ -301,14 +288,11 @@ export function LocalPastedTextEditDialog({
     return () => {
       cancelled = true;
     };
-  }, [file.file, file.id]);
+  }, [file.file]);
 
-  const liveSummary = useMemo(
-    () => summarizePastedText(draftText, isZh ? "已粘贴文本" : "Pasted text"),
-    [draftText, isZh],
-  );
+  const liveSummary = summarizePastedText(draftText, desktopText(isZh, "Pasted text"));
 
-  const searchMatches = useMemo(() => {
+  const searchMatches = (() => {
     const query = searchQuery.trim().toLowerCase();
     if (!query || !draftText) return [];
     const hay = draftText.toLowerCase();
@@ -321,7 +305,7 @@ export function LocalPastedTextEditDialog({
       pos = idx + Math.max(1, query.length);
     }
     return indices;
-  }, [draftText, searchQuery]);
+  })();
 
   const jumpToNextMatch = () => {
     const el = textareaRef.current;
@@ -353,25 +337,26 @@ export function LocalPastedTextEditDialog({
     >
       <DialogPopup
         {...composerFloatingLayerProps}
-        className="flex h-[min(82vh,46rem)] max-w-3xl flex-col overflow-hidden p-0"
+        className="flex h-[min(82vh,46rem)] max-w-3xl flex-col overflow-hidden"
         showCloseButton={false}
       >
         <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
           <div className="min-w-0 flex-1">
-            <DialogTitle className="truncate text-sm font-semibold text-foreground">
-              {liveSummary.firstLine}
-            </DialogTitle>
+            <DialogTitle>{liveSummary.firstLine}</DialogTitle>
             <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
               <span>
-                {isZh
-                  ? `已粘贴 · ${liveSummary.lineCount} 行 · ${liveSummary.charCount.toLocaleString(locale)} 字符`
-                  : `Pasted · ${liveSummary.lineCount} ${liveSummary.lineCount === 1 ? "line" : "lines"} · ${liveSummary.charCount.toLocaleString(locale)} chars`}
+                {desktopText(isZh, "Pasted · ") +
+                  liveSummary.lineCount +
+                  (liveSummary.lineCount === 1
+                    ? desktopText(isZh, " line")
+                    : desktopText(isZh, " lines")) +
+                  " · " +
+                  liveSummary.charCount.toLocaleString(locale) +
+                  desktopText(isZh, " chars")}
               </span>
               {liveSummary.hasSuspectedSecret ? (
-                <span className="text-[#B45309] dark:text-[#F59E0B]">
-                  {isZh
-                    ? "检测到疑似密钥或令牌，请确认脱敏后再发送"
-                    : "Possible secret or token detected; redact before sending"}
+                <span className="text-warning">
+                  {desktopText(isZh, "Possible secret or token detected; redact before sending")}
                 </span>
               ) : null}
             </div>
@@ -390,11 +375,11 @@ export function LocalPastedTextEditDialog({
                     jumpToNextMatch();
                   }
                 }}
-                placeholder={isZh ? "查找回车跳转..." : "Find (Enter for next)..."}
+                placeholder={desktopText(isZh, "Find (Enter for next)...")}
                 className="h-7 w-36 rounded-md border border-border bg-muted/40 pr-8 pl-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
               />
               {searchQuery.trim() ? (
-                <span className="pointer-events-none absolute right-2 text-[10px] text-muted-foreground tabular-nums">
+                <span className="pointer-events-none absolute right-2 text-3xs text-muted-foreground tabular-nums">
                   {searchMatches.length}
                 </span>
               ) : null}
@@ -404,15 +389,15 @@ export function LocalPastedTextEditDialog({
               size="xs"
               variant={useMono ? "secondary" : "ghost"}
               onClick={() => setUseMono((value) => !value)}
-              title={isZh ? "切换等宽 / 正文字体" : "Toggle monospace / proportional font"}
+              title={desktopText(isZh, "Toggle monospace / proportional font")}
             >
-              {isZh ? "等宽" : "Mono"}
+              {desktopText(isZh, "Mono")}
             </Button>
             <Button
               size="xs"
               variant={wordWrap ? "secondary" : "ghost"}
               onClick={() => setWordWrap((value) => !value)}
-              title={isZh ? "切换自动换行" : "Toggle word wrap"}
+              title={desktopText(isZh, "Toggle word wrap")}
             >
               <WrapTextIcon className="size-3.5" />
             </Button>
@@ -434,15 +419,11 @@ export function LocalPastedTextEditDialog({
             spellCheck={false}
             placeholder={
               initialLoaded
-                ? isZh
-                  ? "在此编辑粘贴的文本内容..."
-                  : "Edit pasted text here..."
-                : isZh
-                  ? "正在读取内容..."
-                  : "Loading..."
+                ? desktopText(isZh, "Edit pasted text here...")
+                : desktopText(isZh, "Loading...")
             }
             className={cn(
-              "size-full resize-none rounded-lg border border-border/70 bg-muted/20 p-3 text-[13px] leading-relaxed text-foreground focus:border-ring focus:outline-none",
+              "size-full resize-none rounded-lg border border-border/70 bg-muted/20 p-3 text-sm leading-relaxed text-foreground focus:border-ring focus:outline-none",
               useMono ? "font-mono" : "font-sans",
               wordWrap ? "whitespace-pre-wrap break-words" : "overflow-x-auto whitespace-pre",
             )}
@@ -459,7 +440,7 @@ export function LocalPastedTextEditDialog({
                 onClose();
               }}
             >
-              {isZh ? "移除此卡片" : "Remove card"}
+              {desktopText(isZh, "Remove card")}
             </Button>
             {onExpandInline ? (
               <Button
@@ -472,17 +453,17 @@ export function LocalPastedTextEditDialog({
                 }}
               >
                 <UnfoldVerticalIcon className="size-3.5" />
-                {isZh ? "展开回输入框正文" : "Expand into message"}
+                {desktopText(isZh, "Expand into message")}
               </Button>
             ) : null}
           </div>
 
           <div className="flex items-center gap-2">
             <Button size="xs" variant="ghost" onClick={onClose}>
-              {isZh ? "取消" : "Cancel"}
+              {desktopText(isZh, "Cancel")}
             </Button>
             <Button size="xs" onClick={handleCommitSave}>
-              {isZh ? "保存修改" : "Save"}
+              {desktopText(isZh, "Save")}
             </Button>
           </div>
         </div>

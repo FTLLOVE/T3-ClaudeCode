@@ -3,6 +3,7 @@ import { msg } from "gt-react";
 import { BotIcon, type LucideIcon } from "lucide-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
+import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
 import {
   hasInstanceBadge,
   shouldShowInstanceBadge,
@@ -98,7 +99,9 @@ export function ThreadRelationshipIcon({
             status === "in_progress" ||
             status === "pending" ||
             status === "waiting"
-            ? "bg-info"
+            ? LOCAL_CUSTOM_DESKTOP
+              ? "bg-desktop-accent"
+              : "bg-info"
             : status === "failed" || status === "error"
               ? "bg-destructive"
               : status === "completed"

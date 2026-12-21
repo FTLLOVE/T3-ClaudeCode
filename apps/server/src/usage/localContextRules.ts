@@ -1,5 +1,7 @@
-import * as NodeFs from "node:fs";
-import * as NodeOs from "node:os";
+// @effect-diagnostics nodeBuiltinImport:off - Synchronous desktop filesystem access for local data and its test fixtures.
+import * as DateTime from "effect/DateTime";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 export type LocalContextRuleProvider = "claude" | "codex" | "antigravity";
@@ -82,17 +84,17 @@ function readRuleCandidate(input: {
   readonly cwd: string | null;
 }): LocalContextRuleItem | null {
   try {
-    const stat = NodeFs.statSync(input.fullPath);
+    const stat = NodeFS.statSync(input.fullPath);
     if (!stat.isFile() || stat.size <= 0) return null;
-    const fd = NodeFs.openSync(input.fullPath, "r");
+    const fd = NodeFS.openSync(input.fullPath, "r");
     let rawText = "";
     try {
       const readLen = Math.min(stat.size, MAX_RULE_READ_BYTES);
       const buffer = Buffer.alloc(readLen);
-      const bytesRead = NodeFs.readSync(fd, buffer, 0, readLen, 0);
+      const bytesRead = NodeFS.readSync(fd, buffer, 0, readLen, 0);
       rawText = buffer.subarray(0, bytesRead).toString("utf8");
     } finally {
-      NodeFs.closeSync(fd);
+      NodeFS.closeSync(fd);
     }
     const normalized = rawText.replace(/\r\n/g, "\n");
     if (!normalized.trim()) return null;
@@ -127,8 +129,8 @@ function readRuleCandidate(input: {
 
 function collectMarkdownRuleDir(dirPath: string): string[] {
   try {
-    if (!NodeFs.existsSync(dirPath) || !NodeFs.statSync(dirPath).isDirectory()) return [];
-    return NodeFs.readdirSync(dirPath)
+    if (!NodeFS.existsSync(dirPath) || !NodeFS.statSync(dirPath).isDirectory()) return [];
+    return NodeFS.readdirSync(dirPath)
       .filter((entry) => /\.(?:md|mdc|txt)$/i.test(entry) && !entry.startsWith("."))
       .sort()
       .slice(0, MAX_DIR_RULE_FILES)
@@ -142,13 +144,13 @@ export function readLocalContextRulesSnapshot(options: {
   readonly cwd?: string | null;
   readonly provider?: string | null;
 }): LocalContextRulesSnapshot {
-  const homeDir = NodeOs.homedir();
+  const homeDir = NodeOS.homedir();
   const selectedProviderKind = normalizeProviderKind(options.provider);
   let resolvedCwd: string | null = null;
   if (options.cwd && options.cwd.trim()) {
     try {
       const candidate = NodePath.resolve(options.cwd.trim());
-      if (NodeFs.existsSync(candidate) && NodeFs.statSync(candidate).isDirectory()) {
+      if (NodeFS.existsSync(candidate) && NodeFS.statSync(candidate).isDirectory()) {
         resolvedCwd = candidate;
       }
     } catch {
@@ -166,8 +168,8 @@ export function readLocalContextRulesSnapshot(options: {
     appliesTo: ReadonlyArray<LocalContextRuleProvider>,
   ) => {
     try {
-      if (!NodeFs.existsSync(fullPath)) return;
-      const realPath = NodeFs.realpathSync(fullPath);
+      if (!NodeFS.existsSync(fullPath)) return;
+      const realPath = NodeFS.realpathSync(fullPath);
       if (seenRealPaths.has(realPath)) return;
       const item = readRuleCandidate({
         scope,
@@ -188,7 +190,9 @@ export function readLocalContextRulesSnapshot(options: {
   };
 
   // 1. Global rule files across Claude Code, Codex, and Antigravity / Gemini
-  pushCandidate("global", "Claude 全局规则", NodePath.join(homeDir, ".claude/CLAUDE.md"), ["claude"]);
+  pushCandidate("global", "Claude 全局规则", NodePath.join(homeDir, ".claude/CLAUDE.md"), [
+    "claude",
+  ]);
   for (const file of collectMarkdownRuleDir(NodePath.join(homeDir, ".claude/rules"))) {
     pushCandidate("global", `Claude 规则 · ${NodePath.basename(file)}`, file, ["claude"]);
   }
@@ -199,9 +203,12 @@ export function readLocalContextRulesSnapshot(options: {
   for (const file of collectMarkdownRuleDir(NodePath.join(homeDir, ".codex/rules"))) {
     pushCandidate("global", `Codex 规则 · ${NodePath.basename(file)}`, file, ["codex"]);
   }
-  pushCandidate("global", "Gemini / Antigravity 全局规则", NodePath.join(homeDir, ".gemini/GEMINI.md"), [
-    "antigravity",
-  ]);
+  pushCandidate(
+    "global",
+    "Gemini / Antigravity 全局规则",
+    NodePath.join(homeDir, ".gemini/GEMINI.md"),
+    ["antigravity"],
+  );
   pushCandidate(
     "global",
     "Gemini 配置全局规则",
@@ -269,7 +276,7 @@ export function readLocalContextRulesSnapshot(options: {
     .reduce((sum, item) => sum + item.estimatedTokens, 0);
 
   return {
-    updatedAtMs: Date.now(),
+    updatedAtMs: DateTime.toEpochMillis(DateTime.nowUnsafe()),
     selectedProviderKind,
     cwd: resolvedCwd,
     items,

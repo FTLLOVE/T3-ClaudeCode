@@ -58,10 +58,6 @@ const IDLE_POLL_MS = 10_000;
 
 let latestCachedModelStats: ReadonlyArray<LocalCcSwitchModelStat> = [];
 
-export function getLatestCachedCcSwitchModels(): ReadonlyArray<LocalCcSwitchModelStat> {
-  return latestCachedModelStats;
-}
-
 export function findCachedCcSwitchModelStat(modelSlug: string): LocalCcSwitchModelStat | null {
   if (!modelSlug || latestCachedModelStats.length === 0) return null;
   const normalized = modelSlug
@@ -77,10 +73,7 @@ export function findCachedCcSwitchModelStat(modelSlug: string): LocalCcSwitchMod
   return null;
 }
 
-export function inferCcSwitchAppType(
-  selectedProvider: ServerProvider | null,
-  model: string,
-): string {
+function inferCcSwitchAppType(selectedProvider: ServerProvider | null, model: string): string {
   const providerId = selectedProvider?.instanceId?.toLowerCase() ?? "";
   const providerDriver = selectedProvider?.driver?.toLowerCase() ?? "";
   const providerName = selectedProvider?.displayName?.toLowerCase() ?? "";
@@ -148,6 +141,7 @@ export function useLocalCcSwitchMetrics(options: {
   } | null>(null);
   const wasRunningRef = useRef(options.isRunning);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- poll local usage while the document is visible and cancel timers on unmount
   useEffect(() => {
     if (range === "session" && !sessionId) return;
     let cancelled = false;
@@ -158,7 +152,7 @@ export function useLocalCcSwitchMetrics(options: {
       if (cancelled || inFlight) return;
       if (typeof document !== "undefined" && document.hidden) return;
       inFlight = true;
-      try {
+      const readSnapshot = async () => {
         const params: Record<string, string> = { appType, range };
         if (sessionId) params.sessionId = sessionId;
         const url = resolvePrimaryEnvironmentHttpUrl("/api/local-custom/cc-switch-metrics", params);
@@ -191,11 +185,10 @@ export function useLocalCcSwitchMetrics(options: {
               : { key: queryKey, snapshot: data },
           );
         }
-      } catch {
-        // Ignore transient network errors; keep previous snapshot or fallback.
-      } finally {
-        inFlight = false;
-      }
+      };
+      // A transient network error keeps the last snapshot until the next poll.
+      await readSnapshot().catch(() => undefined);
+      inFlight = false;
     };
 
     const justFinishedTurn = wasRunningRef.current && !options.isRunning;

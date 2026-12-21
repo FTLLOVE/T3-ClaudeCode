@@ -30,9 +30,9 @@
 
 :root[data-local-custom-desktop] {
   --font-claude-serif:
-    "Claude CJK Punctuation", "Claude Serif 26", "Claude Serif Fallback Georgia",
-    "Anthropic Serif", Georgia, "Times New Roman", Times, "Songti SC", "Noto Serif CJK SC",
-    "Source Han Serif SC", "PingFang SC", serif;
+    "Claude CJK Punctuation", "Claude Serif 26", "Claude Serif Fallback Georgia", "Anthropic Serif",
+    Georgia, "Times New Roman", Times, "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC",
+    "PingFang SC", serif;
   --font-claude-interface:
     "Claude Interface 26", "Claude CJK Punctuation", "PingFang SC", -apple-system,
     BlinkMacSystemFont, "Hiragino Sans GB", sans-serif;
@@ -40,6 +40,7 @@
     "Claude Mono 26", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --font-ui: var(--font-claude-interface);
   --sb-font: var(--font-claude-interface);
+  --font-mono: var(--font-claude-mono);
 }
 
 :root[data-local-custom-desktop]:not([data-chat-width="wide"]):not([data-chat-width="full"]) {
@@ -47,10 +48,14 @@
 }
 
 :root[data-local-custom-desktop] body {
-  font-feature-settings: "dlig" 0, "pnum" 1;
+  font-feature-settings:
+    "dlig" 0,
+    "pnum" 1;
 }
 
 :root[data-local-custom-desktop] .tabular-nums {
   font-variant-numeric: tabular-nums lining-nums;
-  font-feature-settings: "tnum" 1, "lnum" 1;
+  font-feature-settings:
+    "tnum" 1,
+    "lnum" 1;
 }

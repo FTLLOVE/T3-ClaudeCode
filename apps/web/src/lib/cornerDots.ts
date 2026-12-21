@@ -54,7 +54,7 @@ export interface StateConfig {
   dots: number;
 }
 
-export const STATE_CONFIGS: Record<DotState, StateConfig> = {
+const STATE_CONFIGS: Record<DotState, StateConfig> = {
   default: { period: 1.3333, seams: [0, 0.5], dots: 3 },
   search: { period: 0.6667, seams: [0, 0.5], dots: 3 },
   write: { period: 2.0, seams: [0, 0.333, 0.667], dots: 3 },

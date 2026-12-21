@@ -45,14 +45,15 @@ export function withReplyStyle(
   text: string,
   style: OrchestrationMessageContext["replyStyle"],
 ): string {
-  if (!style || !text.trim() || /^\s*[/\$]/u.test(text)) return text;
+  if (!style || !text.trim() || /^\s*[/$]/u.test(text)) return text;
   const guidance =
     style === "concise"
-      ? "Give only the conclusion or requested deliverable. Skip preambles, routine progress narration, step lists and recaps. Omit internal tool names, raw commands and recovered retries unless requested or needed to act. Never claim unverified success. State any material risk, blocker, failed or missing verification briefly. Do the full work and preserve all requested content, detail and formatting."
+      ? "Give only the conclusion or requested deliverable first. Default to 1–3 sentences for simple answers. For changes, report outcome, verification and material risks or blockers once. Preserve requested depth, format and all deliverables. Skip routine narration and recaps. Batch independent reads, reuse unchanged evidence, and run focused checks plus all required verification. Stop when the task is verified. Never claim unverified success."
       : "Start with the conclusion, then explain the key evidence, tradeoffs and verification in detail.";
   const preference =
     "\n\n<reply_preference>For this reply only, unless the user requests otherwise: " +
     guidance +
+    " Use plain language about what changed for the user. Unless explicitly requested, omit code, inline identifiers, commands, file names, paths, links to files and per-file or per-phase inventories. Keep technical details in the work itself, including in requested artifacts." +
     "</reply_preference>";
   return text.length + preference.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
     ? text + preference

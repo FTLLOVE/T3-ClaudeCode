@@ -1,3 +1,4 @@
+import { desktopText } from "~/localCustomI18n";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { ChevronDownIcon, CircleAlertIcon, CircleCheckIcon, CircleDotIcon } from "lucide-react";
@@ -17,7 +18,7 @@ import {
 const subscribeToNoChanges = () => () => {};
 const noStatus = () => null;
 
-export function resolveLocalSidebarGroupStatus(
+function resolveLocalSidebarGroupStatus(
   threads: readonly EnvironmentThreadShell[],
   isUnread: (thread: EnvironmentThreadShell) => boolean,
 ) {
@@ -105,7 +106,7 @@ export function LocalSidebarSection({
         onClick={onToggle}
         className={cn(
           count !== undefined
-            ? "local-sidebar-row local-sidebar-secondary cursor-pointer focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            ? "local-sidebar-row local-sidebar-secondary cursor-pointer focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             : "flex h-[26px] w-full items-center gap-1.5 px-2 text-2xs font-medium",
         )}
       >
@@ -133,9 +134,7 @@ export function LocalSidebarSection({
                 : status === "failed"
                   ? gt("Failed", { $context: "thread status" })
                   : status === "unread"
-                    ? isZh
-                      ? "未读"
-                      : "Unread"
+                    ? desktopText(isZh, "Unread")
                     : gt("Working", { $context: "thread status" })
             }
           />

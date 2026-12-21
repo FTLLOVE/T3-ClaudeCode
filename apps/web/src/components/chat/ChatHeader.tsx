@@ -15,6 +15,7 @@ import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -26,7 +27,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
-import { LOCAL_CUSTOM_DESKTOP } from "~/localCustom";
+import { LOCAL_CUSTOM_DESKTOP, useLocalTranscriptView, type TranscriptView } from "~/localCustom";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { useAtomValue } from "@effect/atom-react";
@@ -42,7 +43,7 @@ import {
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { useClientSettings } from "../../hooks/useSettings";
+import { useClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 
 interface ChatHeaderProps {
@@ -199,7 +200,52 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
+  const [view, setView] = useLocalTranscriptView();
+  const visibility = useClientSettings((settings) => settings.toolCallVisibility);
+  const selectView = (mode: TranscriptView) => {
+    if (visibility === "showAll") return setView(mode);
+    void updateClientSettings({ toolCallVisibility: "showAll" }).then(
+      () => setView(mode),
+      (error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: gt("Could not switch transcript view"),
+          description: error instanceof Error ? error.message : gt("An error occurred."),
+        });
+      },
+    );
+  };
+  const cycleView = useEffectEvent(() => {
+    setView(view === "standard" ? "thinking" : view === "thinking" ? "verbose" : "standard");
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 仅会话页监听视图快捷键，离开时释放。
+  useEffect(() => {
+    if (!LOCAL_CUSTOM_DESKTOP || !isServerThread || visibility !== "showAll") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        !event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.metaKey ||
+        event.repeat ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.key.toLowerCase() !== "o" ||
+        (event.target instanceof Element &&
+          event.target.closest("input,textarea,[contenteditable=true],[role=dialog],.xterm"))
+      )
+        return;
+      event.preventDefault();
+      cycleView();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isServerThread, visibility]);
+
   const { openMenu } = useThreadActionMenu({
+    transcript: LOCAL_CUSTOM_DESKTOP
+      ? { view: visibility === "showAll" ? view : null, select: selectView }
+      : undefined,
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
@@ -389,7 +435,7 @@ export const ChatHeader = memo(function ChatHeader({
               data-thread-title-chevron
               onClick={openMenuFromTitle}
               className={cn(
-                "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-opacity focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+                "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-opacity focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 LOCAL_CUSTOM_DESKTOP
                   ? "opacity-80 hover:text-foreground hover:opacity-100"
                   : "opacity-0 group-hover/thread-title:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100",

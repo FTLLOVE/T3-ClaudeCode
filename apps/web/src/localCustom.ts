@@ -1,3 +1,4 @@
+import { msg } from "gt-react";
 import * as Schema from "effect/Schema";
 import { isElectron } from "./env";
 import { useLocalStorage } from "./hooks/useLocalStorage";
@@ -15,13 +16,32 @@ export function subscribeToLocalDesktopZoom(onChange: () => void): () => void {
   return () => window.removeEventListener(LOCAL_DESKTOP_ZOOM_CHANGE, onChange);
 }
 
-export function useLocalLiveWorkFold() {
-  return useLocalStorage("t3:local-custom:fold-live-work:v1", true, Schema.Boolean);
+export const transcriptViews = ["standard", "thinking", "verbose", "summary"] as const;
+export type TranscriptView = (typeof transcriptViews)[number];
+const storedView = Schema.Union([Schema.Boolean, Schema.Literals(transcriptViews)]);
+
+export const transcriptViewLabels = {
+  standard: msg("Normal", { $context: "transcript view" }),
+  thinking: msg("Thinking", { $context: "transcript view showing reasoning" }),
+  verbose: msg("Verbose", { $context: "transcript view" }),
+  summary: msg("One-line summary"),
+};
+
+export function useLocalTranscriptView() {
+  // 旧版在同一个键中用布尔值记录用户是否主动选择了单行摘要。
+  const [value, setValue] = useLocalStorage(
+    "t3:local-custom:fold-live-work:v1",
+    "standard",
+    storedView,
+  );
+  const view = typeof value === "boolean" ? (value ? "summary" : "standard") : value;
+  return [view, setValue] as const;
 }
 
+export const DEFAULT_LOCAL_REPLY_STYLE = "concise";
 const replyStyles = Schema.Literals(["concise", "standard", "detailed"]);
 export function useLocalReplyStyle() {
-  return useLocalStorage("t3:local-custom:reply-style", "concise", replyStyles);
+  return useLocalStorage("t3:local-custom:reply-style", DEFAULT_LOCAL_REPLY_STYLE, replyStyles);
 }
 
 export function useLocalGreetingName() {

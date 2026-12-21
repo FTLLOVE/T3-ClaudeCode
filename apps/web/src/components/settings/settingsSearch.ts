@@ -546,7 +546,9 @@ export const SETTINGS_SEARCH_ITEMS = [
         "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
       ),
       ...(LOCAL_CUSTOM_DESKTOP
-        ? ["one-line summary one line summary 单行摘要 过程显示 工具调用 专注模式"]
+        ? [
+            "transcript view thinking verbose one-line summary one line summary 对话视图 标准 含思考 详细 单行摘要 过程显示 工具调用 专注模式",
+          ]
         : []),
     ],
   },
@@ -775,9 +777,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "language",
     title: msg("Language"),
     to: "/settings/general",
-    searchTerms: [
-      msg("locale translation english chinese 中文 简体中文 语言"),
-    ],
+    searchTerms: [msg("locale translation english chinese 中文 简体中文 语言")],
   },
   {
     id: "time-format",

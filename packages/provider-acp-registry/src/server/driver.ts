@@ -831,10 +831,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       initialSnapshot: () => buildInitialAcpRegistrySnapshot(readinessInput),
       checkProvider: usageProbe
         ? checkProvider.pipe(
-            Effect.flatMap((provider) =>
-              provider.enabled && provider.installed && provider.auth.status !== "unauthenticated"
-                ? usageProbe.pipe(Effect.map((usageLimits) => ({ ...provider, usageLimits })))
-                : Effect.succeed(provider),
+            Effect.filterOrElse(
+              (provider) =>
+                !provider.enabled ||
+                !provider.installed ||
+                provider.auth.status === "unauthenticated",
+              (provider) =>
+                usageProbe.pipe(Effect.map((usageLimits) => ({ ...provider, usageLimits }))),
             ),
           )
         : checkProvider,

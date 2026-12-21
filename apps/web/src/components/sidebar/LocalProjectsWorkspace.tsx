@@ -1,3 +1,4 @@
+import { desktopText } from "~/localCustomI18n";
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -25,11 +26,10 @@ import {
   SearchIcon,
   SettingsIcon,
   SquarePenIcon,
-  Trash2Icon,
   XIcon,
 } from "lucide-react";
 import { useGT } from "gt-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 
 import { cn } from "~/lib/utils";
@@ -138,7 +138,7 @@ export const useLocalProjectsWorkspaceStore = create<LocalProjectsWorkspaceState
     }),
 }));
 
-export function lookupProjectDescription(
+function lookupProjectDescription(
   metaByKey: Record<string, LocalProjectMeta>,
   group: Pick<SidebarProjectSnapshot, "projectKey" | "workspaceRoot" | "id">,
 ): string {
@@ -159,7 +159,7 @@ function formatRelativeActivity(isoTimestamp: string | null | undefined, isZh: b
   const ms = Date.parse(isoTimestamp);
   if (!Number.isFinite(ms)) return "";
   const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (diffSec < 60) return isZh ? "刚刚" : "Just now";
+  if (diffSec < 60) return desktopText(isZh, "Just now");
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) return isZh ? `${diffMin} 分钟前` : `${diffMin}m ago`;
   const diffHours = Math.floor(diffMin / 60);
@@ -183,21 +183,14 @@ function ClaudeProjectsEmptyIllustration() {
       strokeWidth="1.6"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="text-[#262625] dark:text-[#E6E6E6]"
+      className="text-foreground"
     >
       {/* Top-left grid frame */}
       <rect x="10" y="10" width="14" height="14" rx="1.5" />
       <rect x="24" y="10" width="14" height="14" rx="1.5" />
       <rect x="10" y="24" width="14" height="14" rx="1.5" />
       {/* Offset tile being placed */}
-      <rect
-        x="28"
-        y="26"
-        width="13"
-        height="12"
-        rx="1.5"
-        className="fill-[#ffffff] dark:fill-[#191919]"
-      />
+      <rect x="28" y="26" width="13" height="12" rx="1.5" className="fill-background" />
       {/* Hand gesture placing the tile */}
       <path d="M35 34v11.5" />
       <path d="M35 34a2.5 2.5 0 0 1 5 0v7" />
@@ -243,12 +236,9 @@ export function LocalProjectsWorkspace({
   const { copyToClipboard: copyPath } = useCopyToClipboard<{ path: string }>();
 
   const delegatedUnderParent = useDelegatedUnderParent();
-  const visibleThreads = useMemo(
-    () => filterSidebarV2VisibleThreads(threadShells, null, delegatedUnderParent),
-    [delegatedUnderParent, threadShells],
-  );
+  const visibleThreads = filterSidebarV2VisibleThreads(threadShells, null, delegatedUnderParent);
 
-  const threadsByProjectKey = useMemo(() => {
+  const threadsByProjectKey = (() => {
     const map = new Map<string, typeof visibleThreads>();
     for (const group of projectGroups) {
       const memberSet = new Set(
@@ -260,23 +250,14 @@ export function LocalProjectsWorkspace({
       map.set(group.projectKey, matching);
     }
     return map;
-  }, [projectGroups, visibleThreads]);
+  })();
 
-  const nonScratchGroups = useMemo(
-    () => projectGroups.filter((group) => !group.isScratch),
-    [projectGroups],
-  );
+  const nonScratchGroups = projectGroups.filter((group) => !group.isScratch);
 
-  const activeGroups = useMemo(
-    () => nonScratchGroups.filter((group) => !group.archived),
-    [nonScratchGroups],
-  );
-  const archivedGroups = useMemo(
-    () => nonScratchGroups.filter((group) => group.archived),
-    [nonScratchGroups],
-  );
+  const activeGroups = nonScratchGroups.filter((group) => !group.archived);
+  const archivedGroups = nonScratchGroups.filter((group) => group.archived);
 
-  const projectItems = useMemo(() => {
+  const projectItems = (() => {
     const source = filterTab === "archived" ? archivedGroups : activeGroups;
     const enriched = source.map((group, manualIndex) => {
       const threads = threadsByProjectKey.get(group.projectKey) ?? [];
@@ -332,18 +313,9 @@ export function LocalProjectsWorkspace({
       }
       return a.manualIndex - b.manualIndex;
     });
-  }, [
-    activeGroups,
-    archivedGroups,
-    filterTab,
-    metaByKey,
-    searchQuery,
-    sidebarSortOrder,
-    sortMode,
-    threadsByProjectKey,
-  ]);
+  })();
 
-  const selectedProjectItem = useMemo(() => {
+  const selectedProjectItem = (() => {
     if (!selectedProjectKey) return null;
     const group = nonScratchGroups.find((g) => g.projectKey === selectedProjectKey);
     if (!group) return null;
@@ -354,8 +326,9 @@ export function LocalProjectsWorkspace({
       return status === "working" || status === "preparing" || thread.runtime?.status === "running";
     });
     return { group, threads, description, isWorking };
-  }, [metaByKey, nonScratchGroups, selectedProjectKey, threadsByProjectKey]);
+  })();
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to workspace escape shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !useLocalProjectsWorkspaceStore.getState().createDialogOpen) {
@@ -385,7 +358,7 @@ export function LocalProjectsWorkspace({
   if (selectedProjectItem) {
     const { group, threads, description, isWorking } = selectedProjectItem;
     return (
-      <SidebarInset className="flex h-dvh min-w-0 flex-1 flex-col overflow-hidden bg-[#ffffff] text-[#1a1a1a] dark:bg-[#191919] dark:text-[#F1F2F2]">
+      <SidebarInset className="flex h-dvh min-w-0 flex-1 flex-col overflow-hidden">
         <div className="drag-region h-[var(--workspace-topbar-height)] shrink-0" />
         <div className="mx-auto flex min-h-0 w-full max-w-[920px] flex-1 flex-col px-10 pt-2 pb-10">
           <div className="mb-4 flex items-center justify-between gap-3">
@@ -395,7 +368,7 @@ export function LocalProjectsWorkspace({
                 setEditingGoalInline(false);
                 selectProject(null);
               }}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[13px] text-[var(--sb-text-secondary)] transition-colors hover:bg-[var(--sb-hover-bg)] hover:text-[var(--sb-text)]"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-sm text-desktop-text-secondary transition-colors hover:bg-desktop-hover-bg hover:text-desktop-text"
             >
               <ArrowLeftIcon className="size-3.5" strokeWidth={1.5} />
               <span>{gt("All projects")}</span>
@@ -405,7 +378,7 @@ export function LocalProjectsWorkspace({
                 <button
                   type="button"
                   onClick={() => toggleProjectGroupPin(group)}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] bg-[var(--sb-hover-bg)] px-3 text-[13px] text-[var(--sb-text)] transition-colors hover:bg-[var(--sb-active-bg)]"
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-desktop-hover-bg px-3 text-sm text-desktop-text transition-colors hover:bg-desktop-active-bg"
                 >
                   {group.pinned ? (
                     <>
@@ -423,10 +396,10 @@ export function LocalProjectsWorkspace({
               <button
                 type="button"
                 onClick={() => openCreateDialog(group.projectKey)}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] bg-[var(--sb-hover-bg)] px-3 text-[13px] text-[var(--sb-text)] transition-colors hover:bg-[var(--sb-active-bg)]"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-desktop-hover-bg px-3 text-sm text-desktop-text transition-colors hover:bg-desktop-active-bg"
               >
                 <SquarePenIcon className="size-3.5" strokeWidth={1.5} />
-                <span>{isZh ? "编辑项目" : "Edit project"}</span>
+                <span>{desktopText(isZh, "Edit project")}</span>
               </button>
               <button
                 type="button"
@@ -434,7 +407,7 @@ export function LocalProjectsWorkspace({
                   closeWorkspace();
                   onOpenProjectSettings(group);
                 }}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] bg-[var(--sb-hover-bg)] px-3 text-[13px] text-[var(--sb-text)] transition-colors hover:bg-[var(--sb-active-bg)]"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-desktop-hover-bg px-3 text-sm text-desktop-text transition-colors hover:bg-desktop-active-bg"
               >
                 <SettingsIcon className="size-3.5" strokeWidth={1.5} />
                 <span>{gt("Project settings")}</span>
@@ -442,7 +415,7 @@ export function LocalProjectsWorkspace({
               <button
                 type="button"
                 onClick={() => handleStartNewThreadInProject(group)}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] bg-[#1a1a1a] px-3.5 text-[13px] font-medium text-white transition-colors hover:opacity-90 dark:bg-[#F1F2F2] dark:text-[#141413] dark:hover:bg-white"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-sm font-medium text-white transition-colors hover:opacity-90 dark:bg-foreground dark:text-background dark:hover:bg-white"
               >
                 <PlusIcon className="size-3.5" strokeWidth={1.75} />
                 <span>{gt("New thread")}</span>
@@ -452,29 +425,29 @@ export function LocalProjectsWorkspace({
 
           <div className="mb-5 flex flex-col gap-1.5">
             <div className="flex items-center gap-2.5">
-              <h1 className="font-serif text-[26px] font-normal tracking-[-0.01em] text-[var(--sb-text)]">
+              <h1 className="font-serif text-2xl font-normal tracking-tight text-desktop-text">
                 {group.displayName}
               </h1>
               {isWorking ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#D97757]/15 px-2.5 py-0.5 text-[11.5px] font-medium text-[#C96442] dark:text-[#E8937A]">
-                  <span className="size-1.5 rounded-full bg-[#D97757]" />
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-desktop-accent/15 px-2.5 py-0.5 text-xs font-medium text-desktop-accent">
+                  <span className="size-1.5 rounded-full bg-desktop-accent" />
                   {gt("Working")}
                 </span>
               ) : null}
               {group.pinned ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--sb-hover-bg)] px-2 py-0.5 text-[11px] text-[var(--sb-text-secondary)]">
+                <span className="inline-flex items-center gap-1 rounded-full bg-desktop-hover-bg px-2 py-0.5 text-2xs text-desktop-text-secondary">
                   <PinIcon className="size-3" strokeWidth={1.5} />
                   {gt("Pinned")}
                 </span>
               ) : null}
             </div>
-            <div className="flex items-center gap-2 text-[12.5px] text-[var(--sb-text-tertiary)]">
+            <div className="flex items-center gap-2 text-xs text-desktop-text-tertiary">
               <FolderOpenIcon className="size-3.5 shrink-0" strokeWidth={1.5} />
               <span className="truncate font-mono">{formatCompactPath(group.workspaceRoot)}</span>
               <button
                 type="button"
                 onClick={() => copyPath(group.workspaceRoot, { path: group.workspaceRoot })}
-                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11.5px] text-[var(--sb-text-secondary)] transition-colors hover:bg-[var(--sb-hover-bg)] hover:text-[var(--sb-text)]"
+                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-xs text-desktop-text-secondary transition-colors hover:bg-desktop-hover-bg hover:text-desktop-text"
               >
                 <CopyIcon className="size-3" strokeWidth={1.5} />
                 <span>{gt("Copy path")}</span>
@@ -483,10 +456,10 @@ export function LocalProjectsWorkspace({
           </div>
 
           {/* Project goal / custom instructions section */}
-          <div className="mb-6 rounded-[12px] border border-black/8 bg-white p-4 dark:border-white/7 dark:bg-[#222222]">
+          <div className="mb-6 rounded-xl border border-black/8 bg-white p-4 dark:border-white/7 dark:bg-muted">
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-[12.5px] font-medium text-[var(--sb-text-secondary)]">
-                {isZh ? "项目目标与说明" : "What are you trying to achieve?"}
+              <span className="text-xs font-medium text-desktop-text-secondary">
+                {desktopText(isZh, "What are you trying to achieve?")}
               </span>
               {!editingGoalInline ? (
                 <button
@@ -495,9 +468,9 @@ export function LocalProjectsWorkspace({
                     setGoalDraft(description);
                     setEditingGoalInline(true);
                   }}
-                  className="cursor-pointer rounded px-2 py-0.5 text-[12px] text-[var(--sb-text-secondary)] transition-colors hover:bg-[var(--sb-hover-bg)] hover:text-[var(--sb-text)]"
+                  className="cursor-pointer rounded px-2 py-0.5 text-xs text-desktop-text-secondary transition-colors hover:bg-desktop-hover-bg hover:text-desktop-text"
                 >
-                  {description ? gt("Edit") : isZh ? "添加目标" : "Add goal"}
+                  {description ? gt("Edit") : desktopText(isZh, "Add goal")}
                 </button>
               ) : null}
             </div>
@@ -506,19 +479,15 @@ export function LocalProjectsWorkspace({
                 <textarea
                   value={goalDraft}
                   onChange={(event) => setGoalDraft(event.currentTarget.value)}
-                  placeholder={
-                    isZh
-                      ? "描述项目背景、目标或约定…"
-                      : "Describe your project, goals, subject, etc..."
-                  }
+                  placeholder={desktopText(isZh, "Describe your project, goals, subject, etc...")}
                   rows={3}
-                  className="w-full resize-y rounded-[8px] border border-black/12 bg-white px-3 py-2 text-[13.5px] leading-[1.45] text-[var(--sb-text)] placeholder:text-[var(--sb-text-tertiary)] outline-none focus:border-[#3B82F6] dark:border-white/12 dark:bg-[#1B1B1B]"
+                  className="w-full resize-y rounded-lg border border-black/12 bg-white px-3 py-2 text-sm leading-normal text-desktop-text placeholder:text-desktop-text-tertiary outline-none focus:border-ring dark:border-white/12 dark:bg-background"
                 />
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setEditingGoalInline(false)}
-                    className="h-7 cursor-pointer rounded-[6px] bg-[var(--sb-hover-bg)] px-3 text-[12.5px] text-[var(--sb-text)] hover:bg-[var(--sb-active-bg)]"
+                    className="h-7 cursor-pointer rounded-md bg-desktop-hover-bg px-3 text-xs text-desktop-text hover:bg-desktop-active-bg"
                   >
                     {gt("Cancel")}
                   </button>
@@ -531,43 +500,42 @@ export function LocalProjectsWorkspace({
                       );
                       setEditingGoalInline(false);
                     }}
-                    className="h-7 cursor-pointer rounded-[6px] bg-[#1a1a1a] px-3 text-[12.5px] font-medium text-white hover:opacity-90 dark:bg-[#F1F2F2] dark:text-[#141413] dark:hover:bg-white"
+                    className="h-7 cursor-pointer rounded-md bg-foreground px-3 text-xs font-medium text-white hover:opacity-90 dark:bg-foreground dark:text-background dark:hover:bg-white"
                   >
                     {gt("Save")}
                   </button>
                 </div>
               </div>
             ) : description ? (
-              <p className="whitespace-pre-wrap text-[13.5px] leading-[1.5] text-[var(--sb-text)]">
+              <p className="whitespace-pre-wrap text-sm leading-normal text-desktop-text">
                 {description}
               </p>
             ) : (
-              <p className="text-[13px] text-[var(--sb-text-tertiary)]">
-                {isZh
-                  ? "填写项目背景、目标或约定，方便后续会话保持上下文一致。"
-                  : "Describe your project, goals, subject, or conventions to keep context organized."}
+              <p className="text-sm text-desktop-text-tertiary">
+                {desktopText(
+                  isZh,
+                  "Describe your project, goals, subject, or conventions to keep context organized.",
+                )}
               </p>
             )}
           </div>
 
           {/* Threads list in this project */}
           <div className="mb-2.5 flex items-center justify-between">
-            <h2 className="text-[13px] font-medium text-[var(--sb-text-secondary)]">
+            <h2 className="text-sm font-medium text-desktop-text-secondary">
               {gt("Recent sessions")} ({threads.length})
             </h2>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto pr-1">
             {threads.length === 0 ? (
-              <div className="flex flex-col items-center justify-center rounded-[12px] border border-dashed border-black/10 py-12 text-center dark:border-white/8">
-                <p className="mb-3 text-[13.5px] text-[var(--sb-text-tertiary)]">
-                  {isZh
-                    ? `${group.displayName} 下暂无会话。`
-                    : `No sessions in ${group.displayName} yet.`}
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-black/10 py-12 text-center dark:border-white/8">
+                <p className="mb-3 text-sm text-desktop-text-tertiary">
+                  {desktopText(isZh, "No sessions in {value} yet.", group.displayName)}
                 </p>
                 <button
                   type="button"
                   onClick={() => handleStartNewThreadInProject(group)}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] bg-[var(--sb-hover-bg)] px-3.5 text-[13px] font-medium text-[var(--sb-text)] transition-colors hover:bg-[var(--sb-active-bg)]"
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-desktop-hover-bg px-3.5 text-sm font-medium text-desktop-text transition-colors hover:bg-desktop-active-bg"
                 >
                   <PlusIcon className="size-3.5" strokeWidth={1.5} />
                   <span>{gt("New thread")}</span>
@@ -592,25 +560,25 @@ export function LocalProjectsWorkspace({
                           closeWorkspace();
                           onOpenThread(thread.environmentId, thread.id);
                         }}
-                        className="flex h-10 w-full cursor-pointer items-center gap-3 rounded-[8px] px-3 text-left transition-colors duration-120 hover:bg-[var(--sb-hover-bg)]"
+                        className="flex h-10 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-left transition-colors duration-120 hover:bg-desktop-hover-bg"
                       >
                         <span
                           className={cn(
                             "size-1.5 shrink-0 rounded-full",
                             working
-                              ? "bg-[#D97757]"
-                              : "border border-[var(--sb-lead-dot)] bg-transparent",
+                              ? "bg-desktop-accent"
+                              : "border border-desktop-lead-dot bg-transparent",
                           )}
                         />
-                        <span className="min-w-0 flex-1 truncate text-[14px] text-[var(--sb-text)]">
+                        <span className="min-w-0 flex-1 truncate text-sm text-desktop-text">
                           {thread.title}
                         </span>
                         {thread.branch ? (
-                          <span className="max-w-[180px] truncate rounded bg-[var(--sb-hover-bg)] px-2 py-0.5 font-mono text-[11.5px] text-[var(--sb-text-tertiary)]">
+                          <span className="max-w-[180px] truncate rounded bg-desktop-hover-bg px-2 py-0.5 font-mono text-xs text-desktop-text-tertiary">
                             {thread.branch}
                           </span>
                         ) : null}
-                        <span className="shrink-0 text-[12px] tabular-nums text-[var(--sb-text-tertiary)]">
+                        <span className="shrink-0 text-xs tabular-nums text-desktop-text-tertiary">
                           {formatRelativeActivity(thread.updatedAt ?? thread.createdAt, isZh)}
                         </span>
                       </button>
@@ -628,19 +596,19 @@ export function LocalProjectsWorkspace({
   const hasAnyProjects = activeGroups.length > 0 || archivedGroups.length > 0;
 
   return (
-    <SidebarInset className="flex h-dvh min-w-0 flex-1 flex-col overflow-hidden bg-[#ffffff] text-[#1a1a1a] dark:bg-[#191919] dark:text-[#F1F2F2]">
+    <SidebarInset className="flex h-dvh min-w-0 flex-1 flex-col overflow-hidden">
       <div className="drag-region h-[var(--workspace-topbar-height)] shrink-0" />
       <div className="mx-auto flex min-h-0 w-full max-w-[960px] flex-1 flex-col px-10 pt-4 pb-10">
         {/* Claude Code Projects Header */}
         <div className="flex items-center justify-between gap-4">
-          <h1 className="font-serif text-[28px] font-normal tracking-[-0.01em] text-[var(--sb-text)]">
+          <h1 className="font-serif text-3xl font-normal tracking-tight text-desktop-text">
             {gt("Projects")}
           </h1>
           <div className="flex items-center gap-2">
             {searchOpen || searchQuery.length > 0 ? (
-              <div className="flex h-8 w-56 items-center gap-2 rounded-[8px] border border-black/12 bg-white px-2.5 text-[13px] text-[var(--sb-text)] focus-within:border-[#3B82F6] dark:border-white/12 dark:bg-[#222222]">
+              <div className="flex h-8 w-56 items-center gap-2 rounded-lg border border-black/12 bg-white px-2.5 text-sm text-desktop-text focus-within:border-ring dark:border-white/12 dark:bg-muted">
                 <SearchIcon
-                  className="size-3.5 shrink-0 text-[var(--sb-text-tertiary)]"
+                  className="size-3.5 shrink-0 text-desktop-text-tertiary"
                   strokeWidth={1.5}
                 />
                 <input
@@ -649,7 +617,7 @@ export function LocalProjectsWorkspace({
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.currentTarget.value)}
                   placeholder={gt("Search projects...")}
-                  className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--sb-text)] placeholder:text-[var(--sb-text-tertiary)] outline-none"
+                  className="min-w-0 flex-1 bg-transparent text-sm text-desktop-text placeholder:text-desktop-text-tertiary outline-none"
                 />
                 <button
                   type="button"
@@ -658,7 +626,7 @@ export function LocalProjectsWorkspace({
                     setSearchQuery("");
                     setSearchOpen(false);
                   }}
-                  className="cursor-pointer text-[var(--sb-text-tertiary)] hover:text-[var(--sb-text)]"
+                  className="cursor-pointer text-desktop-text-tertiary hover:text-desktop-text"
                 >
                   <XIcon className="size-3.5" strokeWidth={1.5} />
                 </button>
@@ -674,7 +642,7 @@ export function LocalProjectsWorkspace({
                         setSearchOpen(true);
                         requestAnimationFrame(() => searchInputRef.current?.focus());
                       }}
-                      className="grid size-8 cursor-pointer place-items-center rounded-[8px] text-[var(--sb-text-secondary)] transition-colors duration-120 hover:bg-[var(--sb-hover-bg)] hover:text-[var(--sb-text)]"
+                      className="grid size-8 cursor-pointer place-items-center rounded-lg text-desktop-text-secondary transition-colors duration-120 hover:bg-desktop-hover-bg hover:text-desktop-text"
                     />
                   }
                 >
@@ -689,8 +657,8 @@ export function LocalProjectsWorkspace({
                 render={
                   <button
                     type="button"
-                    aria-label={isZh ? "项目排序" : "Sort projects"}
-                    className="grid size-8 cursor-pointer place-items-center rounded-[8px] text-[var(--sb-text-secondary)] transition-colors duration-120 hover:bg-[var(--sb-hover-bg)] hover:text-[var(--sb-text)]"
+                    aria-label={desktopText(isZh, "Sort projects")}
+                    className="grid size-8 cursor-pointer place-items-center rounded-lg text-desktop-text-secondary transition-colors duration-120 hover:bg-desktop-hover-bg hover:text-desktop-text"
                   />
                 }
               >
@@ -699,10 +667,10 @@ export function LocalProjectsWorkspace({
               <MenuPopup align="end" width="content">
                 {(
                   [
-                    { value: "manual", label: isZh ? "置顶与手动顺序" : "Pinned & manual" },
-                    { value: "activity", label: isZh ? "最近活跃" : "Recent activity" },
-                    { value: "name", label: isZh ? "名称 (A–Z)" : "Name (A–Z)" },
-                    { value: "sessions", label: isZh ? "会话数量" : "Session count" },
+                    { value: "manual", label: desktopText(isZh, "Pinned & manual") },
+                    { value: "activity", label: desktopText(isZh, "Recent activity") },
+                    { value: "name", label: desktopText(isZh, "Name (A–Z)") },
+                    { value: "sessions", label: desktopText(isZh, "Session count") },
                   ] as const
                 ).map((item) => (
                   <MenuItem
@@ -733,7 +701,7 @@ export function LocalProjectsWorkspace({
               type="button"
               data-local-new-project-btn
               onClick={() => openCreateDialog(null)}
-              className="inline-flex h-8 cursor-pointer items-center justify-center rounded-[8px] bg-[#1a1a1a] px-3.5 text-[13px] font-medium text-white transition-colors duration-120 hover:opacity-90 dark:bg-[#F1F2F2] dark:text-[#141413] dark:hover:bg-white"
+              className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg bg-foreground px-3.5 text-sm font-medium text-white transition-colors duration-120 hover:opacity-90 dark:bg-foreground dark:text-background dark:hover:bg-white"
             >
               {gt("New project")}
             </button>
@@ -746,18 +714,19 @@ export function LocalProjectsWorkspace({
             <div className="mb-4">
               <ClaudeProjectsEmptyIllustration />
             </div>
-            <h2 className="mb-1.5 text-[15px] font-medium text-[var(--sb-text)]">
-              {isZh ? "开始创建一个项目？" : "Looking to start a project?"}
+            <h2 className="mb-1.5 text-base font-medium text-desktop-text">
+              {desktopText(isZh, "Looking to start a project?")}
             </h2>
-            <p className="mb-5 max-w-[310px] text-[13px] leading-[1.5] text-[var(--sb-text-tertiary)]">
-              {isZh
-                ? "添加资料、设置说明并在同一空间内归类会话。"
-                : "Upload materials, set custom instructions, and organize conversations in one space."}
+            <p className="mb-5 max-w-[310px] text-sm leading-normal text-desktop-text-tertiary">
+              {desktopText(
+                isZh,
+                "Upload materials, set custom instructions, and organize conversations in one space.",
+              )}
             </p>
             <button
               type="button"
               onClick={() => openCreateDialog(null)}
-              className="inline-flex h-8 cursor-pointer items-center justify-center rounded-[8px] bg-[var(--sb-hover-bg)] px-3.5 text-[13px] font-medium text-[var(--sb-text)] transition-colors duration-120 hover:bg-[var(--sb-active-bg)]"
+              className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg bg-desktop-hover-bg px-3.5 text-sm font-medium text-desktop-text transition-colors duration-120 hover:bg-desktop-active-bg"
             >
               {gt("New project")}
             </button>
@@ -791,7 +760,7 @@ export function LocalProjectsWorkspace({
                       ? [
                           {
                             id: "archived" as const,
-                            label: isZh ? "已归档" : "Archived",
+                            label: desktopText(isZh, "Archived"),
                             count: archivedGroups.length,
                           },
                         ]
@@ -803,14 +772,14 @@ export function LocalProjectsWorkspace({
                     type="button"
                     onClick={() => setFilterTab(tab.id)}
                     className={cn(
-                      "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 text-[12.5px] font-medium transition-colors duration-120",
+                      "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors duration-120",
                       filterTab === tab.id
-                        ? "bg-[var(--sb-active-bg)] text-[var(--sb-text)]"
-                        : "text-[var(--sb-text-tertiary)] hover:bg-[var(--sb-hover-bg)] hover:text-[var(--sb-text)]",
+                        ? "bg-desktop-active-bg text-desktop-text"
+                        : "text-desktop-text-tertiary hover:bg-desktop-hover-bg hover:text-desktop-text",
                     )}
                   >
                     <span>{tab.label}</span>
-                    <span className="rounded-full bg-[var(--sb-count-bg)] px-1.5 py-px text-[11px] tabular-nums text-[var(--sb-count-text)]">
+                    <span className="rounded-full bg-desktop-count-bg px-1.5 py-px text-2xs tabular-nums text-desktop-count-text">
                       {tab.count}
                     </span>
                   </button>
@@ -823,28 +792,23 @@ export function LocalProjectsWorkspace({
                 <div className="mb-4">
                   <ClaudeProjectsEmptyIllustration />
                 </div>
-                <h2 className="mb-1.5 text-[15px] font-medium text-[var(--sb-text)]">
+                <h2 className="mb-1.5 text-base font-medium text-desktop-text">
                   {searchQuery.trim().length > 0
-                    ? isZh
-                      ? "没有匹配的项目"
-                      : "No matching projects"
-                    : isZh
-                      ? "开始创建一个项目？"
-                      : "Looking to start a project?"}
+                    ? desktopText(isZh, "No matching projects")
+                    : desktopText(isZh, "Looking to start a project?")}
                 </h2>
-                <p className="mb-5 max-w-[310px] text-[13px] leading-[1.5] text-[var(--sb-text-tertiary)]">
+                <p className="mb-5 max-w-[310px] text-sm leading-normal text-desktop-text-tertiary">
                   {searchQuery.trim().length > 0
-                    ? isZh
-                      ? "试试其他关键词，或新建一个项目。"
-                      : "Try a different search term or create a new project."
-                    : isZh
-                      ? "添加资料、设置说明并在同一空间内归类会话。"
-                      : "Upload materials, set custom instructions, and organize conversations in one space."}
+                    ? desktopText(isZh, "Try a different search term or create a new project.")
+                    : desktopText(
+                        isZh,
+                        "Upload materials, set custom instructions, and organize conversations in one space.",
+                      )}
                 </p>
                 <button
                   type="button"
                   onClick={() => openCreateDialog(null)}
-                  className="inline-flex h-8 cursor-pointer items-center justify-center rounded-[8px] bg-[var(--sb-hover-bg)] px-3.5 text-[13px] font-medium text-[var(--sb-text)] transition-colors duration-120 hover:bg-[var(--sb-active-bg)]"
+                  className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg bg-desktop-hover-bg px-3.5 text-sm font-medium text-desktop-text transition-colors duration-120 hover:bg-desktop-active-bg"
                 >
                   {gt("New project")}
                 </button>
@@ -865,27 +829,31 @@ export function LocalProjectsWorkspace({
                           selectProject(group.projectKey);
                         }
                       }}
-                      className="group/card relative flex cursor-pointer flex-col justify-between rounded-[12px] border border-black/8 bg-white p-4 text-left outline-none transition-colors duration-120 hover:border-black/16 hover:bg-[#f6f5f0] focus-visible:ring-2 focus-visible:ring-[#3B82F6] dark:border-white/7 dark:bg-[#222222] dark:hover:border-white/14 dark:hover:bg-[#262626]"
+                      className="group/card relative flex cursor-pointer flex-col justify-between rounded-xl border border-black/8 bg-white p-4 text-left outline-none transition-colors duration-120 hover:border-black/16 hover:bg-muted focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring dark:border-white/7 dark:bg-muted dark:hover:border-white/14 dark:hover:bg-muted"
                     >
                       <div>
                         <div className="mb-1.5 flex items-center justify-between gap-2">
                           <div className="flex min-w-0 items-center gap-2.5">
                             <FolderIcon
-                              className="size-4 shrink-0 text-[var(--sb-icon-muted)]"
+                              className="size-4 shrink-0 text-desktop-icon-muted"
                               strokeWidth={1.5}
                             />
-                            <span className="truncate text-[14.5px] font-medium text-[var(--sb-text)]">
+                            <span className="truncate text-sm font-medium text-desktop-text">
                               {group.displayName}
                             </span>
                             {isWorking ? (
-                              <span
-                                className="size-1.5 shrink-0 rounded-full bg-[#D97757]"
-                                title={gt("Working")}
-                              />
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <span className="size-1.5 shrink-0 rounded-full bg-desktop-accent" />
+                                  }
+                                />
+                                <TooltipPopup>{gt("Working")}</TooltipPopup>
+                              </Tooltip>
                             ) : null}
                             {group.pinned ? (
                               <PinIcon
-                                className="size-3 shrink-0 text-[var(--sb-text-tertiary)]"
+                                className="size-3 shrink-0 text-desktop-text-tertiary"
                                 strokeWidth={1.5}
                               />
                             ) : null}
@@ -905,7 +873,7 @@ export function LocalProjectsWorkspace({
                                       project: group.displayName,
                                     })}
                                     onClick={() => handleStartNewThreadInProject(group)}
-                                    className="grid size-6 cursor-pointer place-items-center rounded-[6px] text-[var(--sb-icon-muted)] transition-colors hover:bg-[var(--sb-control-hover-bg)] hover:text-[var(--sb-text)]"
+                                    className="grid size-6 cursor-pointer place-items-center rounded-md text-desktop-icon-muted transition-colors hover:bg-desktop-control-hover-bg hover:text-desktop-text"
                                   />
                                 }
                               >
@@ -926,7 +894,7 @@ export function LocalProjectsWorkspace({
                                         group.pinned ? gt("Unpin project") : gt("Pin project")
                                       }
                                       onClick={() => toggleProjectGroupPin(group)}
-                                      className="grid size-6 cursor-pointer place-items-center rounded-[6px] text-[var(--sb-icon-muted)] transition-colors hover:bg-[var(--sb-control-hover-bg)] hover:text-[var(--sb-text)]"
+                                      className="grid size-6 cursor-pointer place-items-center rounded-md text-desktop-icon-muted transition-colors hover:bg-desktop-control-hover-bg hover:text-desktop-text"
                                     />
                                   }
                                 >
@@ -947,16 +915,16 @@ export function LocalProjectsWorkspace({
                                 render={
                                   <button
                                     type="button"
-                                    aria-label={isZh ? "编辑项目" : "Edit project"}
+                                    aria-label={desktopText(isZh, "Edit project")}
                                     onClick={() => openCreateDialog(group.projectKey)}
-                                    className="grid size-6 cursor-pointer place-items-center rounded-[6px] text-[var(--sb-icon-muted)] transition-colors hover:bg-[var(--sb-control-hover-bg)] hover:text-[var(--sb-text)]"
+                                    className="grid size-6 cursor-pointer place-items-center rounded-md text-desktop-icon-muted transition-colors hover:bg-desktop-control-hover-bg hover:text-desktop-text"
                                   />
                                 }
                               >
                                 <SquarePenIcon className="size-3.5" strokeWidth={1.5} />
                               </TooltipTrigger>
                               <TooltipPopup side="top">
-                                {isZh ? "编辑项目" : "Edit project"}
+                                {desktopText(isZh, "Edit project")}
                               </TooltipPopup>
                             </Tooltip>
 
@@ -970,7 +938,7 @@ export function LocalProjectsWorkspace({
                                       closeWorkspace();
                                       onOpenProjectSettings(group);
                                     }}
-                                    className="grid size-6 cursor-pointer place-items-center rounded-[6px] text-[var(--sb-icon-muted)] transition-colors hover:bg-[var(--sb-control-hover-bg)] hover:text-[var(--sb-text)]"
+                                    className="grid size-6 cursor-pointer place-items-center rounded-md text-desktop-icon-muted transition-colors hover:bg-desktop-control-hover-bg hover:text-desktop-text"
                                   />
                                 }
                               >
@@ -985,22 +953,22 @@ export function LocalProjectsWorkspace({
                                   render={
                                     <button
                                       type="button"
-                                      aria-label={isZh ? "恢复项目" : "Restore project"}
+                                      aria-label={desktopText(isZh, "Restore project")}
                                       onClick={() =>
                                         void updateProjectGroup(
                                           group.memberProjects,
                                           { archived: false },
-                                          isZh ? "取消归档项目失败" : "Failed to unarchive project",
+                                          desktopText(isZh, "Failed to unarchive project"),
                                         )
                                       }
-                                      className="rounded-[6px] bg-[var(--sb-hover-bg)] px-2 py-0.5 text-[11px] text-[var(--sb-text)] hover:bg-[var(--sb-active-bg)]"
+                                      className="rounded-md bg-desktop-hover-bg px-2 py-0.5 text-2xs text-desktop-text hover:bg-desktop-active-bg"
                                     />
                                   }
                                 >
-                                  {isZh ? "恢复" : "Restore"}
+                                  {desktopText(isZh, "Restore")}
                                 </TooltipTrigger>
                                 <TooltipPopup side="top">
-                                  {isZh ? "取消归档项目" : "Unarchive project"}
+                                  {desktopText(isZh, "Unarchive project")}
                                 </TooltipPopup>
                               </Tooltip>
                             ) : null}
@@ -1008,22 +976,23 @@ export function LocalProjectsWorkspace({
                         </div>
 
                         {description ? (
-                          <p className="mb-2 line-clamp-2 text-[13px] leading-[1.45] text-[var(--sb-text-secondary)]">
+                          <p className="mb-2 line-clamp-2 text-sm leading-normal text-desktop-text-secondary">
                             {description}
                           </p>
                         ) : null}
 
-                        <div className="truncate font-mono text-[12px] text-[var(--sb-text-tertiary)]">
+                        <div className="truncate font-mono text-xs text-desktop-text-tertiary">
                           {formatCompactPath(group.workspaceRoot)}
                         </div>
                       </div>
 
-                      <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-black/6 pt-2.5 text-[12px] text-[var(--sb-text-tertiary)] dark:border-white/6">
+                      <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-black/6 pt-2.5 text-xs text-desktop-text-tertiary dark:border-white/6">
                         <div className="flex min-w-0 items-center gap-2">
                           <span className="shrink-0 tabular-nums">
-                            {isZh
-                              ? `${threads.length} 个会话`
-                              : `${threads.length} ${threads.length === 1 ? "session" : "sessions"}`}
+                            {threads.length +
+                              (threads.length === 1
+                                ? desktopText(isZh, " session")
+                                : desktopText(isZh, " sessions"))}
                           </span>
                           {latestThread ? (
                             <>
@@ -1035,7 +1004,7 @@ export function LocalProjectsWorkspace({
                                   closeWorkspace();
                                   onOpenThread(latestThread.environmentId, latestThread.id);
                                 }}
-                                className="truncate text-[var(--sb-text-secondary)] hover:text-[var(--sb-text)] hover:underline"
+                                className="truncate text-desktop-text-secondary hover:text-desktop-text hover:underline"
                               >
                                 {latestThread.title}
                               </button>
@@ -1054,9 +1023,9 @@ export function LocalProjectsWorkspace({
                               event.stopPropagation();
                               handleFilterInSidebar(group);
                             }}
-                            className="hidden cursor-pointer rounded bg-[var(--sb-hover-bg)] px-1.5 py-0.5 text-[11px] text-[var(--sb-text-secondary)] hover:bg-[var(--sb-active-bg)] hover:text-[var(--sb-text)] group-hover/card:inline-block"
+                            className="hidden cursor-pointer rounded bg-desktop-hover-bg px-1.5 py-0.5 text-2xs text-desktop-text-secondary hover:bg-desktop-active-bg hover:text-desktop-text group-hover/card:inline-block"
                           >
-                            {isZh ? "筛选" : "Filter"}
+                            {desktopText(isZh, "Filter")}
                           </button>
                         </div>
                       </div>
@@ -1106,13 +1075,9 @@ function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: st
     (state) => state.setProjectDescription,
   );
 
-  const editingGroup = useMemo(
-    () =>
-      editingProjectKey
-        ? (projectGroups.find((group) => group.projectKey === editingProjectKey) ?? null)
-        : null,
-    [editingProjectKey, projectGroups],
-  );
+  const editingGroup = editingProjectKey
+    ? (projectGroups.find((group) => group.projectKey === editingProjectKey) ?? null)
+    : null;
 
   const [name, setName] = useState(() => editingGroup?.displayName ?? "");
   const [description, setDescription] = useState(() =>
@@ -1125,6 +1090,7 @@ function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: st
   const [pickingFolder, setPickingFolder] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus the project input after the dialog mounts
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       nameInputRef.current?.focus();
@@ -1133,6 +1099,7 @@ function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: st
     return () => cancelAnimationFrame(frame);
   }, [editingGroup]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- intercept Escape while the edit dialog is open
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !submitting) {
@@ -1162,9 +1129,8 @@ function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: st
       }
     } catch {
       // User cancelled or picker failed
-    } finally {
-      setPickingFolder(false);
     }
+    setPickingFolder(false);
   };
 
   const canSubmit =
@@ -1178,8 +1144,7 @@ function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: st
     const trimmedName =
       name.trim() || (folderPath ? inferProjectTitleFromPath(folderPath) : "New project");
     setSubmitting(true);
-
-    try {
+    const submit = async () => {
       // Editing an existing project
       if (editingGroup) {
         if (trimmedName !== editingGroup.displayName) {
@@ -1317,9 +1282,8 @@ function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: st
       );
       closeCreateDialog();
       selectProject(null);
-    } finally {
-      setSubmitting(false);
-    }
+    };
+    await submit().finally(() => setSubmitting(false));
   };
 
   return (
@@ -1328,7 +1292,7 @@ function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: st
       aria-modal="true"
       aria-labelledby="local-create-project-title"
       data-local-create-project-dialog
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[1.5px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !submitting) {
           closeCreateDialog();
@@ -1337,26 +1301,19 @@ function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: st
     >
       <form
         onSubmit={(event) => void handleSubmit(event)}
-        className="w-[480px] max-w-full rounded-[14px] border border-black/10 bg-white p-6 text-[#1a1a1a] shadow-[0_20px_50px_rgba(0,0,0,0.22)] dark:border-white/10 dark:bg-[#2A2A2A] dark:text-[#F1F2F2] dark:shadow-[0_20px_50px_rgba(0,0,0,0.55)]"
+        className="w-[480px] max-w-full rounded-2xl border border-black/10 bg-white p-6 text-foreground shadow-xl dark:border-white/10 dark:bg-popover dark:text-foreground dark:shadow-2xl"
       >
         <div className="mb-5 flex items-center justify-between">
-          <h2
-            id="local-create-project-title"
-            className="text-[16px] font-semibold text-[var(--sb-text)]"
-          >
+          <h2 id="local-create-project-title" className="text-base font-semibold text-desktop-text">
             {editingGroup
-              ? isZh
-                ? "编辑项目"
-                : "Edit project"
-              : isZh
-                ? "创建项目"
-                : "Create a project"}
+              ? desktopText(isZh, "Edit project")
+              : desktopText(isZh, "Create a project")}
           </h2>
           <button
             type="button"
             aria-label={gt("Close")}
             onClick={closeCreateDialog}
-            className="grid size-7 cursor-pointer place-items-center rounded-[6px] text-[var(--sb-text-secondary)] transition-colors hover:bg-[var(--sb-hover-bg)] hover:text-[var(--sb-text)]"
+            className="grid size-7 cursor-pointer place-items-center rounded-md text-desktop-text-secondary transition-colors hover:bg-desktop-hover-bg hover:text-desktop-text"
           >
             <XIcon className="size-4" strokeWidth={1.5} />
           </button>
@@ -1365,9 +1322,9 @@ function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: st
         <div className="mb-4">
           <label
             htmlFor="local-project-name-input"
-            className="mb-2 block text-[13px] font-normal text-[var(--sb-text-secondary)]"
+            className="mb-2 block text-sm font-normal text-desktop-text-secondary"
           >
-            {isZh ? "项目名称" : "What are you working on?"}
+            {desktopText(isZh, "What are you working on?")}
           </label>
           <input
             ref={nameInputRef}
@@ -1375,29 +1332,25 @@ function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: st
             type="text"
             value={name}
             onChange={(event) => setName(event.currentTarget.value)}
-            placeholder={isZh ? "为项目命名" : "Name your project"}
-            className="h-[38px] w-full rounded-[8px] border border-black/14 bg-white px-3 text-[13.5px] text-[var(--sb-text)] placeholder:text-[var(--sb-text-tertiary)] outline-none transition-colors focus:border-[#3B82F6] focus:ring-1 focus:ring-[#3B82F6] dark:border-white/12 dark:bg-[#222222]"
+            placeholder={desktopText(isZh, "Name your project")}
+            className="h-[38px] w-full rounded-lg border border-black/14 bg-white px-3 text-sm text-desktop-text placeholder:text-desktop-text-tertiary outline-none transition-colors focus:border-ring focus:ring-inset focus:ring-1 focus:ring-ring dark:border-white/12 dark:bg-muted"
           />
         </div>
 
         <div className="mb-3.5">
           <label
             htmlFor="local-project-goal-input"
-            className="mb-2 block text-[13px] font-normal text-[var(--sb-text-secondary)]"
+            className="mb-2 block text-sm font-normal text-desktop-text-secondary"
           >
-            {isZh ? "项目目标与说明" : "What are you trying to achieve?"}
+            {desktopText(isZh, "What are you trying to achieve?")}
           </label>
           <textarea
             id="local-project-goal-input"
             value={description}
             onChange={(event) => setDescription(event.currentTarget.value)}
-            placeholder={
-              isZh
-                ? "描述项目背景、目标或约定…"
-                : "Describe your project, goals, subject, etc..."
-            }
+            placeholder={desktopText(isZh, "Describe your project, goals, subject, etc...")}
             rows={3}
-            className="min-h-[96px] w-full resize-y rounded-[8px] border border-black/12 bg-white px-3 py-2.5 text-[13.5px] leading-[1.45] text-[var(--sb-text)] placeholder:text-[var(--sb-text-tertiary)] outline-none transition-colors focus:border-[#3B82F6] focus:ring-1 focus:ring-[#3B82F6] dark:border-white/8 dark:bg-[#383838]"
+            className="min-h-[96px] w-full resize-y rounded-lg border border-black/12 bg-white px-3 py-2.5 text-sm leading-normal text-desktop-text placeholder:text-desktop-text-tertiary outline-none transition-colors focus:border-ring focus:ring-inset focus:ring-1 focus:ring-ring dark:border-white/8 dark:bg-accent"
           />
         </div>
 
@@ -1407,30 +1360,26 @@ function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: st
               type="button"
               onClick={() => void handlePickFolder()}
               disabled={pickingFolder || submitting}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-[7px] py-1 pr-2 text-[13px] text-[var(--sb-text-secondary)] transition-colors hover:text-[var(--sb-text)]"
+              className="inline-flex cursor-pointer items-center gap-2 rounded-md py-1 pr-2 text-sm text-desktop-text-secondary transition-colors hover:text-desktop-text"
             >
-              <FolderPlusIcon className="size-4 text-[var(--sb-icon-muted)]" strokeWidth={1.5} />
+              <FolderPlusIcon className="size-4 text-desktop-icon-muted" strokeWidth={1.5} />
               <span>
-                {folderPath
-                  ? formatCompactPath(folderPath)
-                  : isZh
-                    ? "选择本地目录"
-                    : "Use a folder"}
+                {folderPath ? formatCompactPath(folderPath) : desktopText(isZh, "Use a folder")}
               </span>
             </button>
             {folderPath ? (
               <button
                 type="button"
-                aria-label={isZh ? "清除目录" : "Clear folder"}
+                aria-label={desktopText(isZh, "Clear folder")}
                 onClick={() => setFolderPath(null)}
-                className="grid size-5 cursor-pointer place-items-center rounded text-[var(--sb-text-tertiary)] hover:bg-[var(--sb-hover-bg)] hover:text-[var(--sb-text)]"
+                className="grid size-5 cursor-pointer place-items-center rounded text-desktop-text-tertiary hover:bg-desktop-hover-bg hover:text-desktop-text"
               >
                 <XIcon className="size-3.5" strokeWidth={1.5} />
               </button>
             ) : null}
           </div>
         ) : (
-          <div className="mb-6 flex items-center gap-2 font-mono text-[12px] text-[var(--sb-text-tertiary)]">
+          <div className="mb-6 flex items-center gap-2 font-mono text-xs text-desktop-text-tertiary">
             <FolderIcon className="size-3.5 shrink-0" strokeWidth={1.5} />
             <span className="truncate">{formatCompactPath(editingGroup.workspaceRoot)}</span>
           </div>
@@ -1441,16 +1390,16 @@ function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: st
             type="button"
             onClick={closeCreateDialog}
             disabled={submitting}
-            className="inline-flex h-8 cursor-pointer items-center justify-center rounded-[7px] bg-[var(--sb-hover-bg)] px-3.5 text-[13px] font-medium text-[var(--sb-text)] transition-colors hover:bg-[var(--sb-active-bg)]"
+            className="inline-flex h-8 cursor-pointer items-center justify-center rounded-md bg-desktop-hover-bg px-3.5 text-sm font-medium text-desktop-text transition-colors hover:bg-desktop-active-bg"
           >
-            {isZh ? "取消" : "Cancel"}
+            {desktopText(isZh, "Cancel")}
           </button>
           <button
             type="submit"
             disabled={!canSubmit}
-            className="inline-flex h-8 cursor-pointer items-center justify-center rounded-[7px] bg-[#1a1a1a] px-3.5 text-[13px] font-medium text-white transition-colors hover:opacity-90 disabled:cursor-default disabled:opacity-45 dark:bg-[#F1F2F2] dark:text-[#141413] dark:hover:bg-white"
+            className="inline-flex h-8 cursor-pointer items-center justify-center rounded-md bg-foreground px-3.5 text-sm font-medium text-white transition-colors hover:opacity-90 disabled:cursor-default disabled:opacity-45 dark:bg-foreground dark:text-background dark:hover:bg-white"
           >
-            {editingGroup ? gt("Save") : isZh ? "创建项目" : "Create project"}
+            {editingGroup ? gt("Save") : desktopText(isZh, "Create project")}
           </button>
         </div>
       </form>

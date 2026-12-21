@@ -1,4 +1,12 @@
-import { LOCAL_CUSTOM_DESKTOP, useLocalReplyStyle, useLocalLiveWorkFold } from "~/localCustom";
+import { desktopText } from "~/localCustomI18n";
+import {
+  DEFAULT_LOCAL_REPLY_STYLE,
+  LOCAL_CUSTOM_DESKTOP,
+  useLocalReplyStyle,
+  useLocalTranscriptView,
+  transcriptViews,
+  transcriptViewLabels,
+} from "~/localCustom";
 import {
   hasLocalTaskProgressOverride,
   resolveLocalTaskProgressVisibility,
@@ -489,7 +497,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   const updateSettings = useUpdateScopedSettings();
 
   const [replyStyle, setReplyStyle] = useLocalReplyStyle();
-  const [foldSteps, setFoldSteps] = useLocalLiveWorkFold();
+  const [transcriptView, setTranscriptView] = useLocalTranscriptView();
   const isZh = isZhLocale(useLocale());
   const isTextGenerationModelDirty = !Equal.equals(
     settings.textGenerationModelSelection ?? null,
@@ -593,14 +601,14 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget
       ? [gt("Open subagents and side chats in")]
       : []),
-    ...(LOCAL_CUSTOM_DESKTOP && replyStyle !== "concise"
-      ? [isZh ? "回复风格" : "Reply style"]
+    ...(LOCAL_CUSTOM_DESKTOP && replyStyle !== DEFAULT_LOCAL_REPLY_STYLE
+      ? [desktopText(isZh, "Reply style")]
       : []),
     ...(LOCAL_CUSTOM_DESKTOP && hasLocalTaskProgressOverride(settings)
-      ? [isZh ? "任务进度" : "Task progress"]
+      ? [desktopText(isZh, "Task progress")]
       : []),
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility ||
-    (LOCAL_CUSTOM_DESKTOP && !foldSteps)
+    (LOCAL_CUSTOM_DESKTOP && transcriptView !== "standard")
       ? [gt("Tool calls in chat")]
       : []),
     ...(settings.screenReaderAnnouncements !== DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements
@@ -712,8 +720,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       return;
     }
     if (LOCAL_CUSTOM_DESKTOP) {
-      setReplyStyle("concise");
-      setFoldSteps(true);
+      setReplyStyle(DEFAULT_LOCAL_REPLY_STYLE);
+      setTranscriptView("standard");
     }
     updateSettings({
       ...(LOCAL_CUSTOM_DESKTOP && hasLocalTaskProgressOverride(settings)
@@ -1176,7 +1184,7 @@ export function GeneralSettingsPanel() {
       <SettingsSection id="display" title={gt("Display")}>
         <SettingsRow
           {...setting("language")}
-          description={isZh ? "选择客户端界面显示语言。" : "Choose the interface display language."}
+          description={desktopText(isZh, "Choose the interface display language.")}
           control={
             <Select
               value={languageValue}
@@ -1534,11 +1542,11 @@ function LocalReplySettings() {
   const setting = useSearchableSetting();
   const isZh = isZhLocale(useLocale());
   const [style, setStyle] = useLocalReplyStyle();
-  const label = isZh ? "回复风格" : "Reply style";
+  const label = desktopText(isZh, "Reply style");
   const labels = {
-    concise: isZh ? "只给结论" : "Conclusion only",
-    standard: isZh ? "标准" : "Standard",
-    detailed: isZh ? "详细" : "Detailed",
+    concise: desktopText(isZh, "Conclusion only"),
+    standard: desktopText(isZh, "Standard"),
+    detailed: desktopText(isZh, "Detailed"),
   };
   return (
     <>
@@ -1546,10 +1554,10 @@ function LocalReplySettings() {
         {...setting("local-reply-style")}
         title={label}
         resetAction={
-          style !== "concise" ? (
+          style !== DEFAULT_LOCAL_REPLY_STYLE ? (
             <SettingResetButton
-              ariaLabel={isZh ? "重置回复风格" : "Reset reply style"}
-              onClick={() => setStyle("concise")}
+              ariaLabel={resolveMessage(msg("Reset reply style"))}
+              onClick={() => setStyle(DEFAULT_LOCAL_REPLY_STYLE)}
             />
           ) : null
         }
@@ -1577,12 +1585,8 @@ function LocalReplySettings() {
       {(["dock", "sidebar"] as const).map((target) => {
         const title =
           target === "dock"
-            ? isZh
-              ? "对话框上方进度条"
-              : "Composer progress bar"
-            : isZh
-              ? "右侧栏步骤条"
-              : "Right sidebar steps";
+            ? desktopText(isZh, "Composer progress bar")
+            : desktopText(isZh, "Right sidebar steps");
         return (
           <SettingsRow
             key={target}
@@ -1607,35 +1611,32 @@ function LocalReplySettings() {
 }
 
 function ToolCallVisibilityRow() {
-  const isZh = isZhLocale(useLocale());
-  const [foldLiveSteps, setFoldLiveSteps] = useLocalLiveWorkFold();
-  const summary = isZh ? "单行摘要" : "One-line summary";
+  const [view, setView] = useLocalTranscriptView();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const showSummary =
-    LOCAL_CUSTOM_DESKTOP && foldLiveSteps && settings.toolCallVisibility === "showAll";
+  const showView = LOCAL_CUSTOM_DESKTOP && settings.toolCallVisibility === "showAll";
   return (
     <SettingsRow
       {...setting("tool-call-visibility")}
       description={
         LOCAL_CUSTOM_DESKTOP
-          ? isZh
-            ? "展开摘要可查看命令和重试记录，审批、提问和阻塞错误始终显示"
-            : "Expand for commands and retries. Approvals, questions and blocking errors stay visible."
+          ? gt(
+              "Normal groups tools between replies. Approvals, questions and blocking errors stay visible.",
+            )
           : gt(
               "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
             )
       }
       resetAction={
         settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility ||
-        (LOCAL_CUSTOM_DESKTOP && !foldLiveSteps) ? (
+        (LOCAL_CUSTOM_DESKTOP && view !== "standard") ? (
           <SettingResetButton
             ariaLabel={gt("Reset tool calls in chat to default")}
             onClick={() => {
-              if (LOCAL_CUSTOM_DESKTOP) setFoldLiveSteps(true);
+              if (LOCAL_CUSTOM_DESKTOP) setView("standard");
               updateSettings({ toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility });
             }}
           />
@@ -1643,28 +1644,37 @@ function ToolCallVisibilityRow() {
       }
       control={
         <Select
-          value={showSummary ? "summary" : settings.toolCallVisibility}
+          value={showView ? view : settings.toolCallVisibility}
           onValueChange={(value) => {
-            if (LOCAL_CUSTOM_DESKTOP && (value === "summary" || value === "showAll")) {
-              setFoldLiveSteps(value === "summary");
+            const selected = transcriptViews.find((mode) => mode === value);
+            if (LOCAL_CUSTOM_DESKTOP && selected) {
+              setView(selected);
               updateSettings({ toolCallVisibility: "showAll" });
             } else if (isToolCallVisibility(value)) updateSettings({ toolCallVisibility: value });
           }}
         >
           <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Tool calls in chat")}>
             <SelectValue>
-              {showSummary
-                ? summary
+              {showView
+                ? messages(transcriptViewLabels[view])
                 : messages(TOOL_CALL_VISIBILITY_LABELS[settings.toolCallVisibility])}
             </SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
-            {LOCAL_CUSTOM_DESKTOP ? <SelectItem value="summary">{summary}</SelectItem> : null}
-            {ToolCallVisibility.literals.map((value) => (
-              <SelectItem key={value} value={value}>
-                {messages(TOOL_CALL_VISIBILITY_LABELS[value])}
-              </SelectItem>
-            ))}
+            {LOCAL_CUSTOM_DESKTOP
+              ? transcriptViews.map((mode) => (
+                  <SelectItem key={mode} value={mode}>
+                    {messages(transcriptViewLabels[mode])}
+                  </SelectItem>
+                ))
+              : null}
+            {ToolCallVisibility.literals
+              .filter((value) => !LOCAL_CUSTOM_DESKTOP || value !== "showAll")
+              .map((value) => (
+                <SelectItem key={value} value={value}>
+                  {messages(TOOL_CALL_VISIBILITY_LABELS[value])}
+                </SelectItem>
+              ))}
           </SelectPopup>
         </Select>
       }

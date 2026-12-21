@@ -1,4 +1,6 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+import { commandProgramName } from "@t3tools/client-runtime/work-log/command-label";
+import { DiffStatLabel } from "./DiffStatLabel";
 import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { type ToolActivityIcon } from "@t3tools/contracts";
@@ -22,9 +24,12 @@ import ChatMarkdown from "../ChatMarkdown";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
 import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
   liveWorkEntryLabel,
+  readDirectories,
+  readGroupPaths,
   resolveWorkGroupScrollIndex,
   shouldFollowWorkGroupAppend,
   workEntryIsVisibleInGroup,
@@ -102,14 +107,17 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   }
   if (isExpandedToolGroup) {
     return (
-      <ExpandedWorkGroupEntries
-        key={`${routeThreadKey}:${anchorKey}`}
-        anchorKey={anchorKey}
-        disclosureAnchorKey={disclosureAnchorKey}
-        entries={nonEmptyEntries}
-        groupedEntries={groupedEntries}
-        workspaceRoot={workspaceRoot}
-      />
+      <>
+        {displayLabel && <div className="mb-1.5 text-sm text-secondary-label">{displayLabel}</div>}
+        <ExpandedWorkGroupEntries
+          key={`${routeThreadKey}:${anchorKey}`}
+          anchorKey={anchorKey}
+          disclosureAnchorKey={disclosureAnchorKey}
+          entries={nonEmptyEntries}
+          groupedEntries={groupedEntries}
+          workspaceRoot={workspaceRoot}
+        />
+      </>
     );
   }
 
@@ -141,7 +149,7 @@ function WorkingTimer({ createdAt }: { createdAt: string }) {
   );
 }
 
-const compactWorkEntryHeight = 24;
+const compactWorkEntryHeight = LOCAL_CUSTOM_DESKTOP ? 36 : 24;
 
 // The thumbnail strip below the group is its own virtualized row, so the gallery an expanded
 // entry opens is built from the same entries rather than from the strip's mounted images.
@@ -227,7 +235,9 @@ function ExpandedWorkGroupEntries({
   }
 
   const viewedImages = useWorkGroupViewedImages(groupedEntries);
+  const paths = LOCAL_CUSTOM_DESKTOP ? readGroupPaths(entries, workspaceRoot, true) : undefined;
   const groupView = {
+    readDirectories: paths ? readDirectories(paths, workspaceRoot) : undefined,
     state: viewState,
     viewedImages,
     onToggleEntry: (collapsed: boolean, entryId: string) =>
@@ -339,7 +349,12 @@ function ExpandedWorkGroupEntries({
           role="region"
           aria-label={gt("Tool calls")}
           data-tool-group-scroll
-          style={{ maxHeight: `calc(min(18rem, 50dvh) + ${expandedContentHeight}px)` }}
+          style={{
+            maxHeight:
+              LOCAL_CUSTOM_DESKTOP && entries.length <= 32
+                ? "none"
+                : `calc(min(18rem, 50dvh) + ${expandedContentHeight}px)`,
+          }}
           className={cn(
             "scrollbar-gutter-stable scroll-py-6 overflow-x-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
             getVirtualizedScrollFadeClassName(fades),
@@ -352,12 +367,27 @@ function ExpandedWorkGroupEntries({
 
 const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 
+// 命令行模型也会用终端完成读取和搜索，按实际动作选择原有的圆点动效。
+function activityDots(entry: TimelineWorkEntry, icon: WorkEntryIconName): DotState {
+  if (entry.itemType === "reasoning") return "think";
+  if (entry.command && entry.itemType === "command_execution") {
+    const program = commandProgramName(entry.command);
+    if (program === "rg" || program === "grep" || program === "find" || program === "fd")
+      return "search";
+    if (program === "cat" || program === "head" || program === "tail" || program === "ls")
+      return "read";
+    if (program === "apply_patch" || program === "patch") return "write";
+  }
+  return resolveCornerDotState(icon);
+}
+
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
   const {
     isCompacting,
     isPreparingWorktree,
     backgroundWorktreeSetup,
     liveSummaryId,
+    liveSummaryEntry,
     summaryExpanded,
     liveAnswerPreview,
     providerStartingLabel,
@@ -384,14 +414,25 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
           aria-expanded={summaryExpanded}
           data-scroll-anchor-ignore
           onClick={() => ctx.onToggleWorkGroup(liveSummaryId, row.id)}
-          className="flex min-h-6 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-sm leading-relaxed text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+          className="flex min-h-6 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-sm leading-relaxed text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
-          {!waiting && !summaryExpanded ? (
-            <CornerDotsIndicator state="think" poolKey={ctx.routeThreadKey} size={18} />
+          {!waiting ? (
+            <CornerDotsIndicator
+              state={
+                liveSummaryEntry
+                  ? activityDots(liveSummaryEntry, workEntryIconName(liveSummaryEntry))
+                  : "think"
+              }
+              poolKey={`summary:${ctx.routeThreadKey}`}
+              size={18}
+            />
           ) : null}
-          <span className="truncate text-left" title={status}>
-            {status}
-          </span>
+          <Tooltip>
+            <TooltipTrigger render={<span className="truncate text-left" />}>
+              {status}
+            </TooltipTrigger>
+            <TooltipPopup>{status}</TooltipPopup>
+          </Tooltip>
           {row.createdAt ? (
             <span className="shrink-0">
               <WorkingTimer createdAt={row.createdAt} />
@@ -496,11 +537,16 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
-  const { isCompacting, isPreparingWorktree, liveAnswerPreview, providerStartingLabel } =
-    use(TimelineRowActivityCtx);
+  const {
+    isCompacting,
+    isPreparingWorktree,
+    liveAnswerPreview,
+    providerStartingLabel,
+    awaitingUser,
+  } = use(TimelineRowActivityCtx);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
-  const live = ctx.pendingApprovals.size === 0;
+  const live = !awaitingUser && ctx.pendingApprovals.size === 0;
   const activity = (
     <LiveActivityRow
       label={
@@ -516,7 +562,17 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     />
   );
   const { groupId } = row;
-  if (groupId === undefined) return activity;
+  if (groupId === undefined)
+    return LOCAL_CUSTOM_DESKTOP && row.createdAt && live ? (
+      <div className="flex items-center gap-2">
+        <div className="min-w-0">{activity}</div>
+        <span className="shrink-0 text-xs text-muted-foreground">
+          <WorkingTimer createdAt={row.createdAt} />
+        </span>
+      </div>
+    ) : (
+      activity
+    );
   return (
     <button
       type="button"
@@ -540,7 +596,7 @@ function LiveActivityRow({
 }: {
   label: ReactNode;
   iconName?: WorkEntryIconName;
-  dotState?: DotState;
+  dotState?: DotState | undefined;
   toolIcon?: ToolActivityIcon | undefined;
   failed?: boolean;
   active?: boolean;
@@ -633,7 +689,7 @@ function LiveActivityContent({
         <span
           className={cn(
             "block truncate",
-            highlighted && "text-foreground",
+            (highlighted || showReplyDots) && "text-foreground",
             active && "live-tool-shine",
           )}
         >
@@ -658,7 +714,20 @@ export function LiveWorkEntryTimelineRow({
   const gt = useGT();
   const m = useMessages();
   const threadTarget = useThreadReadTarget(row.entry, ctx.activeThreadEnvironmentId);
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m);
+  const { activeTurnStartedAt, awaitingUser } = use(TimelineRowActivityCtx);
+  const active =
+    row.active && (!LOCAL_CUSTOM_DESKTOP || (!awaitingUser && !ctx.pendingApprovals.size));
+  const iconName = workEntryIconName(row.entry);
+  const zh = useIsZhLocale();
+  const files =
+    LOCAL_CUSTOM_DESKTOP && active
+      ? readGroupPaths(row.groupedEntries, ctx.workspaceRoot)
+      : undefined;
+  const label = files?.size
+    ? zh
+      ? `正在读取 ${files.size} 个文件`
+      : `Reading ${files.size} ${files.size === 1 ? "file" : "files"}`
+    : liveWorkEntryLabel(row.entry, ctx.workspaceRoot, active, m);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 
   const item = row.entry.projectedItem?.item;
@@ -746,11 +815,24 @@ export function LiveWorkEntryTimelineRow({
             label
           )
         }
-        iconName={workEntryIconName(row.entry)}
+        iconName={iconName}
+        dotState={LOCAL_CUSTOM_DESKTOP && active ? activityDots(row.entry, iconName) : undefined}
         toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
         failed={failed}
-        active={row.active}
+        active={active}
       />
+      {LOCAL_CUSTOM_DESKTOP && !thoughtLine ? (
+        <span className="inline-flex shrink-0 items-center gap-1.5 pl-1.5 text-xs text-muted-foreground">
+          {!files && row.groupedEntries.length > 1 ? (
+            <span>×{row.groupedEntries.length}</span>
+          ) : null}
+          {active && activeTurnStartedAt ? <WorkingTimer createdAt={activeTurnStartedAt} /> : null}
+          <ChevronRightIcon
+            aria-hidden
+            className={cn("size-3.5 motion-safe:transition-transform", row.expanded && "rotate-90")}
+          />
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -763,6 +845,7 @@ export function WorkGroupToggleTimelineRow({
   const ctx = use(TimelineRowCtx);
   return (
     <WorkGroupHeader
+      stat={row.stat}
       label={row.summary}
       iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
       toolIcon={row.toolIcon}
@@ -776,6 +859,7 @@ export function WorkGroupToggleTimelineRow({
 }
 
 function WorkGroupHeader(props: {
+  stat?: { additions: number; deletions: number } | undefined;
   label: string;
   iconName: WorkEntryIconName;
   toolIcon?: ToolActivityIcon | undefined;
@@ -801,7 +885,26 @@ function WorkGroupHeader(props: {
           muted
         />
       }
-      label={<span className="block truncate">{props.label}</span>}
+      label={
+        LOCAL_CUSTOM_DESKTOP ? (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate">{props.label}</span>
+            {props.stat ? (
+              <DiffStatLabel {...props.stat} layout="inline" className="shrink-0 text-xs" />
+            ) : null}
+            {props.failed ? <XIcon className="size-3.5 shrink-0 text-destructive" /> : null}
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(
+                "size-3.5 shrink-0 motion-safe:transition-transform",
+                props.expanded && "rotate-90",
+              )}
+            />
+          </span>
+        ) : (
+          <span className="block truncate">{props.label}</span>
+        )
+      }
       trailing={
         <TimelineRowTimestamp createdAt={props.createdAt} timestampFormat={props.timestampFormat} />
       }

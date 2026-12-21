@@ -10,6 +10,7 @@ import { useGT, useMessages } from "gt-react";
 import { memo, use, useState } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
+import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
 import { Collapsible, CollapsibleTrigger, CollapsiblePanel } from "../ui/collapsible";
 import { EnvironmentSubagentAvatar, SubagentElapsed, V2LifecycleRow } from "./V2LifecycleRow";
 import { LinkRequestCard } from "./LinkRequestCard";
@@ -132,7 +133,11 @@ const V2SubagentGroup = memo(function V2SubagentGroup({
             <span
               className={cn(
                 "block truncate text-3xs text-muted-foreground",
-                summary.active ? "text-info" : summary.failed && "text-destructive",
+                summary.active
+                  ? LOCAL_CUSTOM_DESKTOP
+                    ? "text-desktop-accent"
+                    : "text-info"
+                  : summary.failed && "text-destructive",
               )}
             >
               {statusSummary}

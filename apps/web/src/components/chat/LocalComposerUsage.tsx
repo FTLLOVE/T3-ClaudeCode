@@ -1,3 +1,4 @@
+import { desktopText } from "~/localCustomI18n";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import type {
   EnvironmentId,
@@ -19,13 +20,7 @@ import { useThreadProjection } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatChatTimestampTooltip } from "../../timestampFormat";
-import {
-  MenuCheckboxItem,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuSeparator,
-} from "../ui/menu";
+import { MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useLocalCcSwitchLogsDialogStore } from "../usage/LocalCcSwitchLogsDialog";
@@ -55,32 +50,18 @@ export type LocalComposerFooterItemId = "context" | "speed" | "gpt" | "gemini" |
 
 export type LocalComposerFooterVisibility = Record<LocalComposerFooterItemId, boolean>;
 
-export function getLocalComposerFooterItems(isZh: boolean): ReadonlyArray<{
+function getLocalComposerFooterItems(isZh: boolean): ReadonlyArray<{
   readonly id: LocalComposerFooterItemId;
   readonly label: string;
 }> {
-  if (!isZh) {
-    return [
-      { id: "context", label: "Context" },
-      { id: "speed", label: "Speed & TTFT" },
-      { id: "gpt", label: "GPT quota" },
-      { id: "gemini", label: "Gemini quota" },
-      { id: "logs", label: "Usage logs icon" },
-    ];
-  }
   return [
-    { id: "context", label: "Context 上下文" },
-    { id: "speed", label: "速度与首字" },
-    { id: "gpt", label: "GPT 额度" },
-    { id: "gemini", label: "Gemini 额度" },
-    { id: "logs", label: "用量明细图标" },
+    { id: "context", label: desktopText(isZh, "Context") },
+    { id: "speed", label: desktopText(isZh, "Speed & TTFT") },
+    { id: "gpt", label: desktopText(isZh, "GPT quota") },
+    { id: "gemini", label: desktopText(isZh, "Gemini quota") },
+    { id: "logs", label: desktopText(isZh, "Usage logs icon") },
   ];
 }
-
-export const LOCAL_COMPOSER_FOOTER_ITEMS: ReadonlyArray<{
-  readonly id: LocalComposerFooterItemId;
-  readonly label: string;
-}> = getLocalComposerFooterItems(true);
 
 const DEFAULT_FOOTER_VISIBILITY: LocalComposerFooterVisibility = {
   context: true,
@@ -111,10 +92,7 @@ function readStoredFooterVisibility(): LocalComposerFooterVisibility {
 function writeStoredFooterVisibility(visibility: LocalComposerFooterVisibility): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(
-      COMPOSER_FOOTER_VISIBILITY_STORAGE_KEY,
-      JSON.stringify(visibility),
-    );
+    window.localStorage.setItem(COMPOSER_FOOTER_VISIBILITY_STORAGE_KEY, JSON.stringify(visibility));
   } catch {}
 }
 
@@ -137,34 +115,32 @@ interface LocalComposerFooterVisibilityState {
   readonly resetDefault: () => void;
 }
 
-export const useLocalComposerFooterVisibilityStore = create<LocalComposerFooterVisibilityState>(
-  (set) => ({
-    compactMode: readStoredFooterCompact(),
-    visibility: readStoredFooterVisibility(),
-    setCompactMode: (compact) =>
-      set(() => {
-        try {
-          window.localStorage.setItem(COMPOSER_FOOTER_COMPACT_STORAGE_KEY, String(compact));
-        } catch {}
-        return { compactMode: compact };
-      }),
-    setItemVisible: (id, visible) =>
-      set((state) => {
-        const next: LocalComposerFooterVisibility = { ...state.visibility, [id]: visible };
-        writeStoredFooterVisibility(next);
-        return { visibility: next };
-      }),
-    resetDefault: () =>
-      set(() => {
-        const next = { ...DEFAULT_FOOTER_VISIBILITY };
-        writeStoredFooterVisibility(next);
-        try {
-          window.localStorage.setItem(COMPOSER_FOOTER_COMPACT_STORAGE_KEY, "true");
-        } catch {}
-        return { compactMode: true, visibility: next };
-      }),
-  }),
-);
+const useLocalComposerFooterVisibilityStore = create<LocalComposerFooterVisibilityState>((set) => ({
+  compactMode: readStoredFooterCompact(),
+  visibility: readStoredFooterVisibility(),
+  setCompactMode: (compact) =>
+    set(() => {
+      try {
+        window.localStorage.setItem(COMPOSER_FOOTER_COMPACT_STORAGE_KEY, String(compact));
+      } catch {}
+      return { compactMode: compact };
+    }),
+  setItemVisible: (id, visible) =>
+    set((state) => {
+      const next: LocalComposerFooterVisibility = { ...state.visibility, [id]: visible };
+      writeStoredFooterVisibility(next);
+      return { visibility: next };
+    }),
+  resetDefault: () =>
+    set(() => {
+      const next = { ...DEFAULT_FOOTER_VISIBILITY };
+      writeStoredFooterVisibility(next);
+      try {
+        window.localStorage.setItem(COMPOSER_FOOTER_COMPACT_STORAGE_KEY, "true");
+      } catch {}
+      return { compactMode: true, visibility: next };
+    }),
+}));
 
 export function LocalComposerFooterMenuItems({
   onOpenCcSwitchLogs,
@@ -183,19 +159,17 @@ export function LocalComposerFooterMenuItems({
   return (
     <>
       <MenuGroup>
-        <MenuGroupLabel>{isZh ? "底部状态栏模式" : "Status bar mode"}</MenuGroupLabel>
+        <MenuGroupLabel>{desktopText(isZh, "Status bar mode")}</MenuGroupLabel>
         <MenuCheckboxItem
           checked={compactMode}
           onCheckedChange={(checked) => setCompactMode(Boolean(checked))}
         >
-          {isZh
-            ? "精简降噪模式（速率与额度收进浮层）"
-            : "Compact mode (group speed & quotas in popover)"}
+          {desktopText(isZh, "Compact mode (group speed & quotas in popover)")}
         </MenuCheckboxItem>
       </MenuGroup>
       <MenuSeparator />
       <MenuGroup>
-        <MenuGroupLabel>{isZh ? "底部状态栏项目" : "Status bar items"}</MenuGroupLabel>
+        <MenuGroupLabel>{desktopText(isZh, "Status bar items")}</MenuGroupLabel>
         {footerItems.map((item) => (
           <MenuCheckboxItem
             key={item.id}
@@ -211,13 +185,13 @@ export function LocalComposerFooterMenuItems({
           <MenuSeparator />
           <MenuItem onClick={onOpenCcSwitchLogs}>
             <ScrollTextIcon aria-hidden className="size-3.5" />
-            <span>{isZh ? "查看 CC Switch 用量明细" : "View CC Switch usage logs"}</span>
+            <span>{desktopText(isZh, "View CC Switch usage logs")}</span>
           </MenuItem>
         </>
       ) : null}
       <MenuSeparator />
       <MenuItem disabled={isDefault} onClick={resetDefault}>
-        {isZh ? "恢复默认" : "Reset to default"}
+        {desktopText(isZh, "Reset to default")}
       </MenuItem>
     </>
   );
@@ -249,9 +223,9 @@ function useLiveComposerTurnSpeed(
   const projection = envThread?.projection ?? null;
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tick elapsed time only while the current turn is running
   useEffect(() => {
     if (!isRunning || !threadRef) return;
-    setNowMs(Date.now());
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
     }, LIVE_SPEED_TICK_MS);
@@ -346,6 +320,7 @@ export function LocalComposerUsage({
     return earliest;
   })();
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedule provider refresh at the next quota reset
   useEffect(() => {
     if (!environmentId || earliestResetAtMs === null) return;
     const triggerRefresh = () => {
@@ -365,6 +340,7 @@ export function LocalComposerUsage({
   }, [earliestResetAtMs, environmentId, refreshProviders]);
 
   // Refresh provider quotas right after a turn completes (cooldown-throttled so idle & rapid turns stay cheap).
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh provider quotas after a turn finishes
   useEffect(() => {
     const justFinished = wasRunningForQuotaRef.current && !isRunning;
     wasRunningForQuotaRef.current = isRunning;
@@ -389,9 +365,8 @@ export function LocalComposerUsage({
       await refreshProviders({ environmentId, input: { refreshModels: false } });
     } catch {
       // Ignore refresh errors in tooltip quick action; state stays intact.
-    } finally {
-      setIsRefreshingQuota(false);
     }
+    setIsRefreshingQuota(false);
   };
 
   const showContext = Boolean(contextWindow && footerVisibility.context);
@@ -442,8 +417,7 @@ export function LocalComposerUsage({
       }
     }
   }
-  const hasCompactSecondaryMetrics =
-    showSpeed || displayedGroups.length > 0 || showLogs;
+  const hasCompactSecondaryMetrics = showSpeed || displayedGroups.length > 0 || showLogs;
 
   return (
     <div
@@ -476,7 +450,7 @@ export function LocalComposerUsage({
                 className={cn(
                   "flex min-h-6 cursor-pointer items-center gap-1.5 rounded-sm transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
                   lowestQuotaRemaining !== null && lowestQuotaRemaining.remaining <= 15
-                    ? "text-[#C96442] dark:text-[#E8937A]"
+                    ? "text-desktop-accent-ink"
                     : "text-muted-foreground/85",
                 )}
               />
@@ -487,18 +461,18 @@ export function LocalComposerUsage({
               <span className="text-foreground/80">{activeRateLabel}</span>
             ) : lowestQuotaRemaining !== null && lowestQuotaRemaining.remaining <= 20 ? (
               <span>
-                {isZh
-                  ? `${lowestQuotaRemaining.label} 剩 ${lowestQuotaRemaining.remaining}%`
-                  : `${lowestQuotaRemaining.label} ${lowestQuotaRemaining.remaining}% left`}
+                {lowestQuotaRemaining.label +
+                  " " +
+                  desktopText(isZh, "{value}% left", lowestQuotaRemaining.remaining)}
               </span>
             ) : (
-              <span>{isZh ? "速率与额度" : "Speed & quota"}</span>
+              <span>{desktopText(isZh, "Speed & quota")}</span>
             )}
           </PopoverTrigger>
-          <PopoverPopup side="top" align="start" className="w-80 p-3 text-xs">
+          <PopoverPopup side="top" align="start" className="w-80">
             <div className="flex items-center justify-between border-b border-border/70 pb-2">
               <span className="font-semibold text-foreground">
-                {isZh ? "速率与多账号额度" : "Speed & account quotas"}
+                {desktopText(isZh, "Speed & account quotas")}
               </span>
               <div className="flex items-center gap-1.5">
                 {environmentId ? (
@@ -506,32 +480,30 @@ export function LocalComposerUsage({
                     type="button"
                     disabled={isRefreshingQuota}
                     onClick={() => void handleManualQuotaRefresh()}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded bg-foreground/[0.07] px-1.5 py-0.5 text-[11px] text-foreground hover:bg-foreground/[0.13] disabled:opacity-50"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded bg-foreground/[0.07] px-1.5 py-0.5 text-2xs text-foreground hover:bg-foreground/[0.13] disabled:opacity-50"
                   >
                     <RefreshCwIcon
                       className={cn("size-3 shrink-0", isRefreshingQuota && "animate-spin")}
                     />
-                    <span>{isZh ? "刷新" : "Refresh"}</span>
+                    <span>{desktopText(isZh, "Refresh")}</span>
                   </button>
                 ) : null}
                 {showLogs ? (
                   <button
                     type="button"
                     onClick={() => useLocalCcSwitchLogsDialogStore.getState().openDialog("all")}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded bg-foreground/[0.07] px-1.5 py-0.5 text-[11px] text-foreground hover:bg-foreground/[0.13]"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded bg-foreground/[0.07] px-1.5 py-0.5 text-2xs text-foreground hover:bg-foreground/[0.13]"
                   >
                     <ScrollTextIcon className="size-3 shrink-0" />
-                    <span>{isZh ? "明细" : "Logs"}</span>
+                    <span>{desktopText(isZh, "Logs")}</span>
                   </button>
                 ) : null}
               </div>
             </div>
 
             {showSpeed && (activeRateLabel || activeTtftLabel) ? (
-              <div className="mt-2 flex items-center justify-between text-[11.5px] tabular-nums">
-                <span className="text-muted-foreground">
-                  {isZh ? "最近响应速度" : "Recent speed"}
-                </span>
+              <div className="mt-2 flex items-center justify-between text-xs tabular-nums">
+                <span className="text-muted-foreground">{desktopText(isZh, "Recent speed")}</span>
                 <span className="text-foreground">
                   {[
                     activeRateLabel,
@@ -551,11 +523,11 @@ export function LocalComposerUsage({
               <div className="mt-2.5 flex flex-col gap-2 border-t border-border/60 pt-2">
                 {displayedGroups.map(({ id, label, windows }) => (
                   <div key={id} className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-foreground/90">{label}</span>
+                    <span className="text-2xs font-medium text-foreground/90">{label}</span>
                     {windows.length === 0 ? (
-                      <span className="text-[11px] text-muted-foreground">{gt("Unavailable")}</span>
+                      <span className="text-2xs text-muted-foreground">{gt("Unavailable")}</span>
                     ) : (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] tabular-nums">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
                         {windows.map((window) => {
                           const rem = remainingPercent(window);
                           return (
@@ -563,7 +535,7 @@ export function LocalComposerUsage({
                               key={window.id}
                               className={cn(
                                 rem <= 15
-                                  ? "font-medium text-[#C96442] dark:text-[#E8937A]"
+                                  ? "font-medium text-desktop-accent-ink"
                                   : "text-muted-foreground",
                               )}
                             >
@@ -579,10 +551,8 @@ export function LocalComposerUsage({
               </div>
             ) : null}
 
-            <div className="mt-2.5 border-t border-border/60 pt-1.5 text-[10.5px] text-muted-foreground">
-              {isZh
-                ? "右键底部栏可随时切换回「完整平铺显示」"
-                : "Right-click the status bar to switch to expanded view"}
+            <div className="mt-2.5 border-t border-border/60 pt-1.5 text-2xs text-muted-foreground">
+              {desktopText(isZh, "Right-click the status bar to switch to expanded view")}
             </div>
           </PopoverPopup>
         </Popover>
@@ -628,7 +598,7 @@ export function LocalComposerUsage({
                 )}
               >
                 <span className="hidden @min-[42rem]/composer-usage:inline">
-                  {isZh ? "首字 " : "TTFT "}
+                  {desktopText(isZh, "TTFT ")}
                 </span>
                 {ccTtftText}
               </span>
@@ -656,8 +626,8 @@ export function LocalComposerUsage({
                 type="button"
                 data-local-composer-speed
                 aria-label={[
-                  speedText ? (isZh ? `输出均速 ${speedText}` : `Avg speed ${speedText}`) : null,
-                  ttftText ? (isZh ? `首字延迟 ${ttftText}` : `TTFT ${ttftText}`) : null,
+                  speedText ? desktopText(isZh, "Avg speed ") + speedText : null,
+                  ttftText ? desktopText(isZh, "TTFT ") + ttftText : null,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -670,7 +640,7 @@ export function LocalComposerUsage({
             {speedText && ttftText ? <span aria-hidden>·</span> : null}
             {ttftText ? (
               <span className={speedText ? undefined : "text-foreground/80"}>
-                {isZh ? `首字 ${ttftText}` : `TTFT ${ttftText}`}
+                {desktopText(isZh, "TTFT ") + ttftText}
               </span>
             ) : null}
           </TooltipTrigger>
@@ -678,40 +648,35 @@ export function LocalComposerUsage({
             <div className="flex flex-col gap-0.5 tabular-nums">
               {speedText ? (
                 <div>
-                  {isZh ? `输出均速：${speedText}` : `Output speed: ${speedText}`}
+                  {desktopText(isZh, "Output speed: ") + speedText}
                   {effectiveSpeed.averagedTurnCount > 1
-                    ? isZh
-                      ? `（近 ${effectiveSpeed.averagedTurnCount} 轮平均）`
-                      : ` (avg of last ${effectiveSpeed.averagedTurnCount} turns)`
+                    ? desktopText(
+                        isZh,
+                        " (avg of last {value} turns)",
+                        effectiveSpeed.averagedTurnCount,
+                      )
                     : ""}
-                  {effectiveSpeed.isRunning ? (isZh ? " · 实时" : " · live") : ""}
+                  {effectiveSpeed.isRunning ? desktopText(isZh, " · live") : ""}
                   {effectiveSpeed.isEstimated
-                    ? isZh
-                      ? " · 按回复文本估算"
-                      : " · estimated"
+                    ? desktopText(isZh, " · estimated")
                     : effectiveSpeed.isPartial
-                      ? isZh
-                        ? " · 部分用量"
-                        : " · partial"
+                      ? desktopText(isZh, " · partial")
                       : ""}
                 </div>
               ) : null}
               {ttftText ? (
-                <div>
-                  {isZh
-                    ? `首 token 延迟 (TTFT)：${ttftText}`
-                    : `Time to first token (TTFT): ${ttftText}`}
-                </div>
+                <div>{desktopText(isZh, "Time to first token (TTFT): ") + ttftText}</div>
               ) : null}
               {effectiveSpeed.generationDurationMs !== null ? (
                 <div>
-                  {isZh
-                    ? `有效生成：${formatSpeedDuration(effectiveSpeed.generationDurationMs)}`
-                    : `Generation time: ${formatSpeedDuration(effectiveSpeed.generationDurationMs)}`}
+                  {desktopText(isZh, "Generation time: ") +
+                    formatSpeedDuration(effectiveSpeed.generationDurationMs)}
                   {effectiveSpeed.excludedToolMs > 0
-                    ? isZh
-                      ? `（已剔除工具 ${formatSpeedDuration(effectiveSpeed.excludedToolMs)}）`
-                      : ` (excl. ${formatSpeedDuration(effectiveSpeed.excludedToolMs)} tools)`
+                    ? desktopText(
+                        isZh,
+                        " (excl. {value} tools)",
+                        formatSpeedDuration(effectiveSpeed.excludedToolMs),
+                      )
                     : ""}
                 </div>
               ) : null}
@@ -719,13 +684,13 @@ export function LocalComposerUsage({
                 <div>
                   {[
                     effectiveSpeed.inputTokens !== null
-                      ? `${isZh ? "输入" : "Input"} ${effectiveSpeed.inputTokens.toLocaleString(locale)}`
+                      ? `${desktopText(isZh, "Input")} ${effectiveSpeed.inputTokens.toLocaleString(locale)}`
                       : null,
                     effectiveSpeed.outputTokens !== null
-                      ? `${effectiveSpeed.isEstimated ? (isZh ? "估算输出" : "Est. output") : isZh ? "输出" : "Output"} ${effectiveSpeed.outputTokens.toLocaleString(locale)}`
+                      ? `${effectiveSpeed.isEstimated ? desktopText(isZh, "Est. output") : desktopText(isZh, "Output")} ${effectiveSpeed.outputTokens.toLocaleString(locale)}`
                       : null,
                     effectiveSpeed.reasoningTokens !== null && effectiveSpeed.reasoningTokens > 0
-                      ? `${isZh ? "思考" : "Thinking"} ${effectiveSpeed.reasoningTokens.toLocaleString(locale)}`
+                      ? `${desktopText(isZh, "Reasoning")} ${effectiveSpeed.reasoningTokens.toLocaleString(locale)}`
                       : null,
                   ]
                     .filter(Boolean)
@@ -738,125 +703,125 @@ export function LocalComposerUsage({
       ) : null}
       {!compactMode
         ? displayedGroups.map(({ id, label, windows }) => (
-        <div
-          key={id}
-          data-local-composer-quota-group={label}
-          className="flex shrink-0 flex-nowrap items-center gap-x-1.5"
-        >
-          <span className="max-w-36 truncate font-medium text-foreground/80">{label}</span>
-          {windows.length === 0 ? (
-            <span className="text-muted-foreground">
-              {gt("Unavailable")}
-            </span>
-          ) : null}
-          {windows.map((window) => {
-            const remaining = remainingPercent(window);
-            const percentLabel = gt("{remaining}% left", { remaining });
-            const localizedWinLabel = localizeQuotaWindowLabel(window.label, isZh);
-            const titleText = deduplicatedQuotaTitle(label, localizedWinLabel);
-            const tooltipKey = `${id}:${window.id}`;
-            return (
-              <Tooltip
-                key={tooltipKey}
-                disableHoverablePopup={false}
-                open={openQuotaTooltipKey === tooltipKey}
-                onOpenChange={(nextOpen, eventDetails) => {
-                  if (!nextOpen && eventDetails?.reason === "trigger-press") {
-                    return;
-                  }
-                  setOpenQuotaTooltipKey(nextOpen ? tooltipKey : null);
-                }}
-              >
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void handleManualQuotaRefresh();
-                      }}
-                      aria-label={`${titleText} · ${percentLabel}`}
-                      data-local-composer-quota={window.id}
-                      className="flex min-h-6 cursor-pointer items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
-                    />
-                  }
-                >
-                  <svg
-                    viewBox="0 0 12 12"
-                    className={cn(
-                      "size-3 shrink-0",
-                      remaining <= 10
-                        ? "text-error"
-                        : remaining <= 20
-                          ? "text-warning"
-                          : "text-primary",
-                    )}
-                    aria-hidden
+            <div
+              key={id}
+              data-local-composer-quota-group={label}
+              className="flex shrink-0 flex-nowrap items-center gap-x-1.5"
+            >
+              <span className="max-w-36 truncate font-medium text-foreground/80">{label}</span>
+              {windows.length === 0 ? (
+                <span className="text-muted-foreground">{gt("Unavailable")}</span>
+              ) : null}
+              {windows.map((window) => {
+                const remaining = remainingPercent(window);
+                const percentLabel = gt("{remaining}% left", { remaining });
+                const localizedWinLabel = localizeQuotaWindowLabel(window.label, isZh);
+                const titleText = deduplicatedQuotaTitle(label, localizedWinLabel);
+                const tooltipKey = `${id}:${window.id}`;
+                return (
+                  <Tooltip
+                    key={tooltipKey}
+                    disableHoverablePopup={false}
+                    open={openQuotaTooltipKey === tooltipKey}
+                    onOpenChange={(nextOpen, eventDetails) => {
+                      if (!nextOpen && eventDetails?.reason === "trigger-press") {
+                        return;
+                      }
+                      setOpenQuotaTooltipKey(nextOpen ? tooltipKey : null);
+                    }}
                   >
-                    <circle
-                      cx="6"
-                      cy="6"
-                      r="4.5"
-                      fill="none"
-                      stroke="currentColor"
-                      opacity="0.25"
-                    />
-                    <circle
-                      cx="6"
-                      cy="6"
-                      r="4.5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      pathLength="100"
-                      strokeDasharray={`${remaining} 100`}
-                      transform="rotate(-90 6 6)"
-                    />
-                  </svg>
-                  <span className="max-w-20 truncate">{compactWindowLabel(window, locale)}</span>
-                  <span className="text-foreground/80">{remaining}%</span>
-                </TooltipTrigger>
-                <TooltipPopup side="top" interactive>
-                  <div>
-                    {titleText} · {percentLabel}
-                  </div>
-                  {window.resetsAt ? (
-                    <div className="text-muted-foreground">
-                      {gt("Resets {resetsAt}", {
-                        resetsAt: formatChatTimestampTooltip(window.resetsAt, timestampFormat, m),
-                      })}
-                    </div>
-                  ) : null}
-                  {environmentId ? (
-                    <button
-                      type="button"
-                      data-local-composer-quota-refresh-btn
-                      disabled={isRefreshingQuota}
-                      onClick={() => {
-                        void handleManualQuotaRefresh();
-                      }}
-                      className="mt-1 inline-flex cursor-pointer items-center gap-1 rounded bg-foreground/[0.08] px-1.5 py-0.5 text-[11px] font-medium text-popover-foreground transition-colors hover:bg-foreground/[0.15] disabled:cursor-wait disabled:opacity-65"
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleManualQuotaRefresh();
+                          }}
+                          aria-label={`${titleText} · ${percentLabel}`}
+                          data-local-composer-quota={window.id}
+                          className="flex min-h-6 cursor-pointer items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+                        />
+                      }
                     >
-                      <RefreshCwIcon
+                      <svg
+                        viewBox="0 0 12 12"
+                        className={cn(
+                          "size-3 shrink-0",
+                          remaining <= 10
+                            ? "text-error"
+                            : remaining <= 20
+                              ? "text-warning"
+                              : "text-primary",
+                        )}
                         aria-hidden
-                        className={cn("size-3 shrink-0", isRefreshingQuota && "animate-spin")}
-                      />
-                      <span>
-                        {isRefreshingQuota
-                          ? isZh
-                            ? "正在刷新额度..."
-                            : "Refreshing..."
-                          : isZh
-                            ? "点击刷新额度"
-                            : "Refresh quota"}
+                      >
+                        <circle
+                          cx="6"
+                          cy="6"
+                          r="4.5"
+                          fill="none"
+                          stroke="currentColor"
+                          opacity="0.25"
+                        />
+                        <circle
+                          cx="6"
+                          cy="6"
+                          r="4.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          pathLength="100"
+                          strokeDasharray={`${remaining} 100`}
+                          transform="rotate(-90 6 6)"
+                        />
+                      </svg>
+                      <span className="max-w-20 truncate">
+                        {compactWindowLabel(window, locale)}
                       </span>
-                    </button>
-                  ) : null}
-                </TooltipPopup>
-              </Tooltip>
-            );
-          })}
-        </div>
-      ))
+                      <span className="text-foreground/80">{remaining}%</span>
+                    </TooltipTrigger>
+                    <TooltipPopup side="top" interactive>
+                      <div>
+                        {titleText} · {percentLabel}
+                      </div>
+                      {window.resetsAt ? (
+                        <div className="text-muted-foreground">
+                          {gt("Resets {resetsAt}", {
+                            resetsAt: formatChatTimestampTooltip(
+                              window.resetsAt,
+                              timestampFormat,
+                              m,
+                            ),
+                          })}
+                        </div>
+                      ) : null}
+                      {environmentId ? (
+                        <button
+                          type="button"
+                          data-local-composer-quota-refresh-btn
+                          disabled={isRefreshingQuota}
+                          onClick={() => {
+                            void handleManualQuotaRefresh();
+                          }}
+                          className="mt-1 inline-flex cursor-pointer items-center gap-1 rounded bg-foreground/[0.08] px-1.5 py-0.5 text-2xs font-medium text-popover-foreground transition-colors hover:bg-foreground/[0.15] disabled:cursor-wait disabled:opacity-65"
+                        >
+                          <RefreshCwIcon
+                            aria-hidden
+                            className={cn("size-3 shrink-0", isRefreshingQuota && "animate-spin")}
+                          />
+                          <span>
+                            {isRefreshingQuota
+                              ? desktopText(isZh, "Refreshing...")
+                              : desktopText(isZh, "Refresh quota")}
+                          </span>
+                        </button>
+                      ) : null}
+                    </TooltipPopup>
+                  </Tooltip>
+                );
+              })}
+            </div>
+          ))
         : null}
       {!compactMode && showLogs ? (
         <Tooltip>
@@ -865,7 +830,7 @@ export function LocalComposerUsage({
               <button
                 type="button"
                 data-local-composer-ccswitch-logs-btn
-                aria-label={isZh ? "查看 CC Switch 用量明细" : "View CC Switch usage logs"}
+                aria-label={desktopText(isZh, "View CC Switch usage logs")}
                 onClick={() => useLocalCcSwitchLogsDialogStore.getState().openDialog("all")}
                 className="flex min-h-6 shrink-0 cursor-pointer items-center justify-center rounded-sm px-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               />
@@ -873,9 +838,7 @@ export function LocalComposerUsage({
           >
             <ScrollTextIcon aria-hidden className="size-3.5 shrink-0" />
           </TooltipTrigger>
-          <TooltipPopup side="top">
-            {isZh ? "查看 CC Switch 用量明细" : "View CC Switch usage logs"}
-          </TooltipPopup>
+          <TooltipPopup side="top">{desktopText(isZh, "View CC Switch usage logs")}</TooltipPopup>
         </Tooltip>
       ) : null}
     </div>

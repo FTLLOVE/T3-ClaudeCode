@@ -1,3 +1,4 @@
+import { desktopText } from "~/localCustomI18n";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   MessageId,
@@ -37,6 +38,7 @@ export function AssistantSelectionToolbar({
     position: SelectionActionPoint;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
+  const { environmentId, threadId } = threadRef;
   const toolbarRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
@@ -130,7 +132,8 @@ export function AssistantSelectionToolbar({
         sourceAnchor: { source: captured.source, range: captured.range, viewport },
         citation: {
           version: 1,
-          ...threadRef,
+          environmentId,
+          threadId,
           messageId: MessageId.make(messageId),
           ...captured.selector,
         },
@@ -180,7 +183,7 @@ export function AssistantSelectionToolbar({
       actions.dispose();
       actionsRef.current = null;
     };
-  }, [backgroundThread, threadRef, viewport]);
+  }, [backgroundThread, environmentId, threadId, viewport]);
 
   if (!selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
@@ -218,9 +221,7 @@ export function AssistantSelectionToolbar({
       {tooLong
         ? gt("Shorten selection")
         : LOCAL_CUSTOM_DESKTOP
-          ? isZh
-            ? "引用追问"
-            : "Quote in reply"
+          ? desktopText(isZh, "Quote in reply")
           : gt("Cite", { $context: "verb, button that quotes the selected text" })}
     </Button>,
     document.body,

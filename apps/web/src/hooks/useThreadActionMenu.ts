@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
+import { transcriptViews, transcriptViewLabels, type TranscriptView } from "../localCustom";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
 import {
@@ -68,6 +69,9 @@ export function useThreadActionMenu(input: {
   readonly onStartRename: () => void;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
   readonly canShareWithGuest: boolean;
+  readonly transcript?:
+    | { view: TranscriptView | null; select: (mode: TranscriptView) => void }
+    | undefined;
 }) {
   const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest } = input;
   const router = useRouter();
@@ -155,9 +159,35 @@ export function useThreadActionMenu(input: {
         canShareWithGuest,
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
       });
-      const clicked = await settlePromise(() => api.contextMenu.show(items, position));
-      if (clicked._tag === "Failure" || clicked.value === null) return;
-      const action: ThreadActionMenuId = clicked.value;
+      const menu = input.transcript
+        ? [
+            {
+              id: "transcript" as const,
+              label: m(msg("Transcript view")),
+              children: transcriptViews.map((id) => ({
+                id,
+                label: m(transcriptViewLabels[id]),
+                checked: id === input.transcript?.view,
+              })),
+            },
+            ...items,
+          ]
+        : items;
+      const clicked = await settlePromise(() =>
+        api.contextMenu.show<ThreadActionMenuId | TranscriptView | "transcript">(menu, position),
+      );
+      if (clicked._tag === "Failure" || clicked.value === null || clicked.value === "transcript")
+        return;
+      const action = clicked.value;
+      if (
+        action === "standard" ||
+        action === "thinking" ||
+        action === "verbose" ||
+        action === "summary"
+      ) {
+        input.transcript?.select(action);
+        return;
+      }
       if (
         threadActionRequiresOperate(action) &&
         !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)

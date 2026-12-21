@@ -1,3 +1,4 @@
+import { desktopText } from "~/localCustomI18n";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
@@ -82,7 +83,7 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivityCopy";
 import { isHostPath } from "@t3tools/shared/path";
-import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
+import { LOCAL_CUSTOM_DESKTOP, type TranscriptView } from "../../localCustom";
 
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") {
@@ -281,6 +282,13 @@ export function liveWorkEntryLabel(
     const program = commandProgramName(command);
     if (program == null) {
       return genericCommandStatusLabel(status, resolve);
+    }
+    // 只提取明确的测试目标，环境变量、脚本正文和任意命令参数不进入摘要。
+    if (LOCAL_CUSTOM_DESKTOP && status === "inProgress") {
+      const description = commandDisplayText(command).match(
+        /^(?:(?:pnpm|npm|yarn|bun|vp|go) (?:run )?(?:test|typecheck|lint|build)|(?:vitest|pytest|jest))(?: run)?(?: [\w./@-]+\.(?:[cm]?[jt]sx?|py|go))?(?=\s|$)/u,
+      )?.[0];
+      if (description) return resolve(msg("Running {program}", { program: description }));
     }
     return resolve(
       status === "inProgress"
@@ -602,6 +610,7 @@ type MessagesTimelineRowContent =
       expanded: boolean;
       summary: string;
       summaryKind: ToolGroupSummaryKind;
+      stat?: ReturnType<typeof editStat>;
       toolSurface?: WorkLogEntry["toolSurface"];
       toolIcon?: WorkLogEntry["toolIcon"];
       hasFailure: boolean;
@@ -1089,6 +1098,7 @@ function itemizedFailedRunIds(
 }
 
 function deriveTurnFolds(input: {
+  deferredOnly?: boolean;
   timelineEntries: ReadonlyArray<TimelineEntry>;
   terminalAssistantMessageIds: ReadonlySet<string>;
   latestRun: TimelineLatestRun | null;
@@ -1204,6 +1214,14 @@ function deriveTurnFolds(input: {
     ) {
       continue;
     }
+    // 尚未载入的历史记录依赖折叠行按需取回，不能直接把占位项当作完整记录。
+    if (
+      input.deferredOnly &&
+      !group.entries.some(
+        (entry) => entry.kind === "work" && entry.entry.projectedItem?.item.deferredWork,
+      )
+    )
+      continue;
     if (group.hasStreamingMessage) {
       continue;
     }
@@ -1539,39 +1557,56 @@ function deriveInFlightSteerAnswerIds(entries: ReadonlyArray<TimelineEntry>): Re
   return ids;
 }
 
+// 阶段说明可能晚于工具启动到达，标题与动效优先跟随本段尚未结束的操作。
+export function localActivityEntry(entries: readonly TimelineEntry[], runId: RunId | null) {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!;
+    if (timelineEntryStartsResponse(entry) || timelineEntryIsSteer(entry)) break;
+    if (
+      entry.kind === "work" &&
+      entry.entry.toolLifecycleStatus === "inProgress" &&
+      isToolAttempt(entry.entry) &&
+      (!runId || !entry.entry.runId || entry.entry.runId === runId)
+    )
+      return entry;
+  }
+  return entries.at(-1);
+}
+
 export function localActivityLabel(
   entries: ReadonlyArray<TimelineEntry>,
   chineseUi: boolean,
+  current = entries.at(-1),
 ): string {
   const boundary = lastResponseBoundaryIndex(entries);
   const prompt = entries[boundary];
   const zh =
     chineseUi ||
     (prompt?.kind === "message" && /\p{Script=Han}/u.test(prompt.message.text.slice(0, 256)));
-  const current = entries.at(-1);
   if (current?.kind === "message" && current.message.role === "assistant") {
-    return zh ? "正在整理回复" : "Preparing response";
+    return desktopText(zh, "Preparing response");
   }
   if (current?.kind === "work" && current.entry.itemType === "reasoning") {
-    return zh ? "正在分析" : "Thinking";
+    return desktopText(zh, "Thinking");
   }
   if (current?.kind === "work" && isToolAttempt(current.entry)) {
     const work = current.entry;
     const cmd = work.command?.trim().slice(0, 256) ?? "";
     const action = toolGroupAction(work);
     if (action === "browser" || /\b(?:ego-browser|playwright|agent-browser)\b/i.test(cmd))
-      return zh ? "正在检查页面" : "Checking page";
-    if (action === "edit") return zh ? "正在修改文件" : "Editing files";
-    if (action === "search") return zh ? "正在搜索资料" : "Searching";
+      return desktopText(zh, "Checking page");
+    if (action === "edit") return desktopText(zh, "Editing files");
+    if (action === "search") return desktopText(zh, "Searching");
     if (action === "code-search" || /^(?:rg|grep|find|git grep)\b/.test(cmd))
-      return zh ? "正在查找代码" : "Searching code";
-    if (/^git\s+(?:diff|status|show)\b/.test(cmd)) return zh ? "正在检查改动" : "Reviewing changes";
+      return desktopText(zh, "Searching code");
+    if (/^git\s+(?:diff|status|show)\b/.test(cmd)) return desktopText(zh, "Reviewing changes");
     if (/\b(?:vitest|pytest|typecheck|go test|npm test|pnpm test|vp test)\b/.test(cmd))
-      return zh ? "正在验证结果" : "Checking results";
+      return desktopText(zh, "Checking results");
     if (action === "read" || /^(?:cat|head|tail|sed|ls)\b/.test(cmd))
-      return zh ? "正在查看文件" : "Reading files";
+      return desktopText(zh, "Reading files");
+    if (cmd && work.toolLifecycleStatus === "inProgress") return desktopText(zh, "Running command");
   }
-  return zh ? "正在处理" : "Working";
+  return desktopText(zh, "Working");
 }
 
 export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string | null {
@@ -1603,6 +1638,112 @@ function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId:
   return running;
 }
 
+// 只识别明确的单文件读取，复合命令仍作为一次执行保留，避免误报读取数量。
+export function shellReadTarget(command: string, root?: string) {
+  const text = commandDisplayText(command).trim();
+  const target =
+    /^(?:cat|(?:head|tail)(?: -n \d+)?|sed -n ['"]?\d+(?:,\d+)?p['"]?)\s+((?!-)[\p{L}\p{N}_./-]+)$/u.exec(
+      text,
+    )?.[1];
+  return target ? workEntryReadOutput({ changedFiles: [target] }, root) : null;
+}
+
+export function compactCommandLabel(command: string, zh: boolean) {
+  const text = commandDisplayText(command).trim();
+  const program = commandProgramName(command);
+  if (/^(?:ego-browser|agent-browser|playwright)\b/.test(text))
+    return desktopText(zh, "Browser action");
+  if (/^(?:rg|grep|find|fd|git grep)\s/.test(text) && !/[;&|\n<>]/.test(text))
+    return desktopText(zh, "Search ") + (program ?? text.split(" ")[0]);
+  if (!text.includes("<<") && /[;&|\n]/.test(text)) {
+    const programs = text
+      .split(/(?:&&|\|\||[;|\n])/, 8)
+      .map((part) => commandProgramName(part.trim()))
+      .filter((name) => name && name !== "cd");
+    const names = [...new Set(programs)].join(" · ");
+    if (names) return desktopText(zh, "Commands ") + names;
+  }
+  const action = text.match(/^(?:git|pnpm|npm|go|vp|bun|yarn)\s+[\w-]+/)?.[0];
+  return desktopText(zh, "Run ") + (action ?? program ?? desktopText(zh, "command"));
+}
+
+export function readGroupPaths(
+  entries: readonly WorkLogEntry[],
+  root: string | undefined,
+  mixed = false,
+) {
+  const paths = new Set<string>();
+  for (const entry of entries) {
+    const output = entry.command
+      ? shellReadTarget(entry.command, root)
+      : toolGroupAction(entry) === "read" && !entry.viewedImagePath
+        ? workEntryReadOutput(entry, root)
+        : null;
+    if (!output) {
+      if (mixed) continue;
+      return;
+    }
+    for (const path of output.split("\n")) paths.add(path);
+  }
+  return paths;
+}
+
+// 同名文件只补足能区分它们的父目录，重复读取仍保留每次操作。
+export function readDirectories(paths: ReadonlySet<string>, root: string | undefined) {
+  const suffixes = new Map<string, number>();
+  const result = new Map<string, string>();
+  for (const path of paths) {
+    const parts = path.split("/");
+    let suffix = parts.pop()!;
+    while (true) {
+      suffixes.set(suffix, (suffixes.get(suffix) ?? 0) + 1);
+      if (!parts.length) break;
+      suffix = parts.pop() + "/" + suffix;
+    }
+  }
+  const prefix = root && root.replaceAll("\\", "/").replace(/\/+$/, "") + "/";
+  for (const path of paths) {
+    const parts = path.split("/");
+    const file = parts.pop()!;
+    let suffix = file;
+    if (prefix && !path.startsWith(prefix) && parts.length) suffix = parts.pop() + "/" + file;
+    while (parts.length && (suffixes.get(suffix) ?? 0) > 1) {
+      suffix = parts.pop() + "/" + suffix;
+    }
+    result.set(path, suffix.slice(0, -file.length).replace(/\/$/, ""));
+  }
+  return result;
+}
+
+function isFileRead(entry: WorkLogEntry) {
+  return (
+    isToolAttempt(entry) &&
+    (entry.command ? Boolean(shellReadTarget(entry.command)) : toolGroupAction(entry) === "read") &&
+    !entry.viewedImagePath &&
+    !entry.questionAnswer &&
+    (entry.toolLifecycleStatus === "inProgress" || workEntryIndicatesToolSuccess(entry))
+  );
+}
+
+function transcriptStage(entry: WorkLogEntry) {
+  if (entry.itemType === "reasoning") return "reasoning";
+  if (isFileRead(entry)) return "read";
+  const action = toolGroupAction(entry);
+  return action === "code-search" ? "search" : action;
+}
+
+function editStat(entries: readonly WorkLogEntry[]) {
+  let additions = 0;
+  let deletions = 0;
+  for (const entry of entries) {
+    const item = entry.projectedItem?.item ?? entry.structuredPayload;
+    if (item?.type !== "file_change" || item.additions == null || item.deletions == null) return;
+    additions += item.additions;
+    deletions += item.deletions;
+  }
+  return { additions, deletions };
+}
+
 function timelineRowEntries(
   input: Pick<
     MessagesTimelineRowsInput,
@@ -1614,14 +1755,21 @@ function timelineRowEntries(
     | "runningRunId"
     | "pendingApprovalRequestIds"
     | "localSummary"
+    | "transcriptView"
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = LOCAL_CUSTOM_DESKTOP
-    ? input.timelineEntries.filter(
-        (entry) => entry.kind !== "work" || entry.entry.itemType !== "todo_list",
-      )
-    : input.timelineEntries;
+  const entries =
+    LOCAL_CUSTOM_DESKTOP || input.transcriptView
+      ? input.timelineEntries.filter(
+          (entry) =>
+            entry.kind !== "work" ||
+            Boolean(entry.entry.projectedItem?.item.deferredWork) ||
+            (entry.entry.itemType !== "todo_list" &&
+              ((input.transcriptView !== "standard" && input.localSummary !== "expanded") ||
+                entry.entry.itemType !== "reasoning")),
+        )
+      : input.timelineEntries;
   let shown = entries;
   if (visibility === "zen" || input.localSummary === "collapsed") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;
@@ -1717,6 +1865,9 @@ export function deriveMessagesTimelineRows(
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
     localSummary?: "collapsed" | "expanded" | undefined;
+    workspaceRoot?: string | undefined;
+    transcriptView?: Exclude<TranscriptView, "summary"> | undefined;
+    awaitingUser?: boolean;
     hideThinkingOnly?: boolean;
     revealedMessageId?: MessageId | null;
   },
@@ -1774,9 +1925,14 @@ export function deriveMessagesTimelineRows(
   });
   const runlessWorkActive = input.isWorking && input.runlessWorkActive === true;
   const foldsByAnchorEntryId =
-    input.toolCallVisibility === "zen"
+    input.toolCallVisibility === "zen" ||
+    (input.transcriptView &&
+      !timelineEntries.some(
+        (entry) => entry.kind === "work" && entry.entry.projectedItem?.item.deferredWork,
+      ))
       ? new Map<string, TurnFold>()
       : deriveTurnFolds({
+          deferredOnly: Boolean(input.transcriptView),
           timelineEntries: timelineEntries,
           terminalAssistantMessageIds,
           latestRun: input.latestRun ?? null,
@@ -1829,7 +1985,8 @@ export function deriveMessagesTimelineRows(
   const activeToolEntries: Array<Extract<TimelineEntry, { kind: "work" }>> = [];
   if (
     input.isWorking &&
-    input.localSummary !== "collapsed" &&
+    !input.localSummary &&
+    !input.transcriptView &&
     (unsettledRunId !== null || runlessWorkActive)
   ) {
     let tailAttemptId: string | null | undefined;
@@ -1987,6 +2144,7 @@ export function deriveMessagesTimelineRows(
       activeTurnHeaderIndex;
   const appendWorkingRow = () => {
     if (
+      (input.transcriptView && !hasActiveCompaction) ||
       compactionOnlyRunFinished ||
       zenAnswerLanded ||
       (input.localSummary && input.latestRun?.turnEnded)
@@ -2162,7 +2320,20 @@ export function deriveMessagesTimelineRows(
     }
 
     if (timelineEntry.kind === "work") {
+      const openSummary =
+        (input.localSummary === "expanded" && index >= activeTurnHeaderIndex) ||
+        (LOCAL_CUSTOM_DESKTOP &&
+          input.hideThinkingOnly &&
+          index < activeTurnHeaderIndex &&
+          !input.transcriptView);
+      const openTools = openSummary && isToolAttempt(timelineEntry.entry);
+      const itemized =
+        (input.transcriptView === "verbose" || (openSummary && !openTools)) &&
+        !workEntryIsInActiveRun(timelineEntry.entry);
       if (
+        (input.transcriptView &&
+          (isBlockingActivity(timelineEntry.entry) ||
+            workEntryDisplayIndicatesToolFailure(timelineEntry.entry))) ||
         isPendingApproval(timelineEntry.entry) ||
         (timelineEntry.entry.runId != null && itemizedRunIds.has(timelineEntry.entry.runId)) ||
         (timelineEntry.entry.itemType === "error" &&
@@ -2186,10 +2357,21 @@ export function deriveMessagesTimelineRows(
       const groupedEntries = [timelineEntry.entry];
       let cursor = index + 1;
       while (cursor < timelineEntries.length) {
+        if (itemized) break;
         const nextEntry = timelineEntries[cursor];
         if (
           !nextEntry ||
           nextEntry.kind !== "work" ||
+          (openSummary && !isToolAttempt(nextEntry.entry)) ||
+          (input.transcriptView &&
+            (isBlockingActivity(nextEntry.entry) ||
+              workEntryDisplayIndicatesToolFailure(nextEntry.entry) ||
+              (input.transcriptView !== "verbose" && isFileRead(timelineEntry.entry)
+                ? !isFileRead(nextEntry.entry)
+                : workEntryIsInActiveRun(nextEntry.entry) !==
+                    workEntryIsInActiveRun(timelineEntry.entry) ||
+                  (!workEntryIsInActiveRun(nextEntry.entry) &&
+                    transcriptStage(nextEntry.entry) !== transcriptStage(timelineEntry.entry))))) ||
           nextEntry.entry.sourceActivityKind === "context-compaction" ||
           (nextEntry.entry.itemType === "error" &&
             nextEntry.entry.toolLifecycleStatus === "failed") ||
@@ -2218,7 +2400,34 @@ export function deriveMessagesTimelineRows(
       );
       if (visibleGroupedEntries.length > 0) {
         const activeInProgressToolEntries = visibleGroupedEntries.filter(workEntryIsInActiveRun);
-        if (activeInProgressToolEntries.length > 0) {
+        const files =
+          (openTools || input.transcriptView) &&
+          visibleGroupedEntries.length > 1 &&
+          visibleGroupedEntries.every(workEntryIndicatesToolSuccess)
+            ? readGroupPaths(visibleGroupedEntries, input.workspaceRoot)
+            : undefined;
+        const readSummary = files?.size
+          ? resolve(
+              msg("{count, plural, one {Read {count} file} other {Read {count} files}}", {
+                count: files.size,
+              }),
+            )
+          : undefined;
+        if (
+          openTools ||
+          ((input.transcriptView === "standard" || input.transcriptView === "thinking") &&
+            visibleGroupedEntries.length === 1 &&
+            !activeInProgressToolEntries.length &&
+            (isFileRead(timelineEntry.entry) || timelineEntry.entry.command))
+        ) {
+          const details = expandedWorkGroupRow(
+            workGroupId(timelineEntry.id),
+            timelineEntry.createdAt,
+            visibleGroupedEntries,
+          );
+          if (readSummary) details.displayLabel = readSummary;
+          nextRows.push(details);
+        } else if (activeInProgressToolEntries.length > 0) {
           const groupId = workGroupId(timelineEntry.id);
           const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
           const latestActiveToolEntry = activeInProgressToolEntries.at(-1)!;
@@ -2240,7 +2449,8 @@ export function deriveMessagesTimelineRows(
           }
         } else if (
           visibleGroupedEntries.length === 1 &&
-          workLogEntryIsToolLike(visibleGroupedEntries[0]!)
+          (workLogEntryIsToolLike(visibleGroupedEntries[0]!) ||
+            (input.transcriptView && visibleGroupedEntries[0]!.itemType === "reasoning"))
         ) {
           const singleEntry = visibleGroupedEntries[0]!;
           nextRows.push({
@@ -2250,7 +2460,7 @@ export function deriveMessagesTimelineRows(
             groupedEntries: visibleGroupedEntries,
             isExpandedToolGroup: false,
             displayLabel:
-              toolGroupAction(singleEntry) === "edit"
+              !input.transcriptView && toolGroupAction(singleEntry) === "edit"
                 ? summarizeToolGroup(visibleGroupedEntries, resolve).summary
                 : singleToolCallLabel(singleEntry, resolve),
           });
@@ -2288,8 +2498,11 @@ export function deriveMessagesTimelineRows(
             summary:
               singleEntry !== null && !workLogEntryIsToolLike(singleEntry)
                 ? singleEntry.label
-                : summarizeToolGroup(visibleGroupedEntries, resolve).summary,
+                : (readSummary ?? summarizeToolGroup(visibleGroupedEntries, resolve).summary),
             summaryKind,
+            ...(input.transcriptView && summaryKind === "edit"
+              ? { stat: editStat(visibleGroupedEntries) }
+              : {}),
             ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),
             ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),
             hasFailure:
@@ -2494,7 +2707,15 @@ export function deriveMessagesTimelineRows(
     input.isWorking &&
     input.latestRun?.turnEnded !== true &&
     !setupOwnsWorkingSlot &&
-    input.localSummary !== "collapsed" &&
+    !input.awaitingUser &&
+    !(
+      input.transcriptView &&
+      timelineEntries.some(
+        (entry) =>
+          entry.kind === "message" && entry.message.role === "assistant" && entry.message.streaming,
+      )
+    ) &&
+    !input.localSummary &&
     !hasActiveCompaction &&
     !compactionOnlyRunFinished &&
     (latestToolFailed || (!hasActivityRow && !input.pendingApprovalRequestIds?.size))
@@ -2532,7 +2753,14 @@ export function deriveMessagesTimelineRows(
   const result = attachTrailingToolGroupsToAssistant(
     attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
   );
+  // 同一会话共享一个动画实例，并行任务被正文隔开时只让最新一组驱动它。
+  const lastLive = input.transcriptView
+    ? result.findLast((row) => row.kind === "work-live")
+    : undefined;
   return result.map((row, index) => {
+    if (row.kind === "work-live" && lastLive && row !== lastLive) {
+      return { ...row, active: false, continuesWorkLog: timelineRowIsWorkLog(result[index + 1]) };
+    }
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
       return { ...row, continuesWorkLog: true };
     }
@@ -2541,7 +2769,11 @@ export function deriveMessagesTimelineRows(
     const groupedWithNext = timelineRowIsOwnUserMessage(result[index + 1]);
     const groupedWithPrevious = timelineRowIsOwnUserMessage(previous);
     const continuesSteer =
-      groupedWithPrevious && messageIsSteer(row.message) && messageIsSteer(previous.message);
+      groupedWithPrevious &&
+      messageIsSteer(row.message) &&
+      messageIsSteer(previous.message) &&
+      (row.projectedItem?.item.status === "pending") ===
+        (previous.projectedItem?.item.status === "pending");
     if (!groupedWithNext && !groupedWithPrevious) return row;
     return { ...row, groupedWithNext, groupedWithPrevious, continuesSteer };
   });
@@ -3002,6 +3234,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.expanded === bw.expanded &&
         a.summary === bw.summary &&
         a.summaryKind === bw.summaryKind &&
+        a.stat?.additions === bw.stat?.additions &&
+        a.stat?.deletions === bw.stat?.deletions &&
         a.toolSurface === bw.toolSurface &&
         Equal.equals(a.toolIcon, bw.toolIcon) &&
         a.hasFailure === bw.hasFailure

@@ -1,3 +1,9 @@
+import { desktopText } from "~/localCustomI18n";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useIsZhLocale } from "../../localCustomI18n";
+import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { DiffStatLabel } from "./DiffStatLabel";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
@@ -22,6 +28,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import {
+  turnItemDetailRevision,
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
@@ -45,6 +52,8 @@ import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadShell } from "../../state/entities";
 import {
+  compactCommandLabel,
+  shellReadTarget,
   threadReadTargetId,
   threadReadTargetTitle,
   workEntryDisplayLabel,
@@ -283,6 +292,7 @@ export function ViewedImagesTimelineRow({
 
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel } = props;
+  const zh = useIsZhLocale();
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
@@ -420,12 +430,30 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
+  const command =
+    LOCAL_CUSTOM_DESKTOP && groupView && !questionHeading ? workEntry.command : undefined;
+  const shellPath = command ? shellReadTarget(command, workspaceRoot) : null;
+  const compactCommand = command ? compactCommandLabel(command, zh) : undefined;
+  const commandStatus = !compactCommand
+    ? null
+    : showFailedIndicator
+      ? desktopText(zh, "Failed")
+      : workEntry.toolLifecycleStatus === "stopped"
+        ? desktopText(zh, "Stopped")
+        : workEntry.toolLifecycleStatus === "declined"
+          ? desktopText(zh, "Declined")
+          : null;
   const previewText =
     isReasoning && expanded
       ? workEntry.toolLifecycleStatus === "inProgress"
         ? gt("Thinking")
         : gt("Thought")
-      : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
+      : questionHeading ||
+        (compactCommand ?? displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
+  const projected = workEntry.projectedItem;
+  const edit =
+    LOCAL_CUSTOM_DESKTOP && projected?.item.type === "file_change" ? projected.item : undefined;
+  const groupedEdit = edit && groupView && !showFailedIndicator;
   const answerPreview =
     workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer)
       ? getQuestionAnswerPreview(workEntry.questionAnswer)
@@ -454,6 +482,28 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : skill
         ? (skill.args ?? null)
         : undefined;
+  const readPath =
+    shellPath ??
+    (LOCAL_CUSTOM_DESKTOP &&
+    threadRef &&
+    workspaceRoot &&
+    plainOutput &&
+    toolGroupAction(workEntry) === "read" &&
+    !plainOutput.includes("\n")
+      ? plainOutput
+      : null);
+  const directory =
+    readPath &&
+    !showFailedIndicator &&
+    !showWarningIndicator &&
+    (workEntry.toolLifecycleStatus === "completed" ||
+      workEntry.toolLifecycleStatus === "inProgress")
+      ? groupView?.readDirectories?.get(readPath)
+      : undefined;
+  const inlineChevron =
+    groupedEdit ||
+    directory !== undefined ||
+    Boolean(compactCommand && !showFailedIndicator && !showWarningIndicator);
   const viewedImage =
     viewedImagePath && threadRef
       ? resolveViewedImageAsset(viewedImagePath, {
@@ -552,23 +602,26 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   return (
     <WorkLogRow
       data-work-entry-id={workEntry.id}
+      data-transcript-edit={edit ? "" : undefined}
       data-v2-item-type={workEntry.projectedItem?.item.type}
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
       onClick={canExpandProjectedItem ? toggleExpanded : undefined}
       toggle={rowToggleProps}
       icon={
-        <span
-          className={iconWrapperClass}
-          role={showFailedIndicator ? "img" : undefined}
-          aria-label={showFailedIndicator ? gt("Tool call failed") : undefined}
-        >
-          <ToolActivityIconView
-            icon={entryToolIcon}
-            fallbackName={entryIconName}
-            className="block size-4 shrink-0 stroke-2"
-            muted
-          />
-        </span>
+        inlineChevron ? null : (
+          <span
+            className={iconWrapperClass}
+            role={showFailedIndicator ? "img" : undefined}
+            aria-label={showFailedIndicator ? gt("Tool call failed") : undefined}
+          >
+            <ToolActivityIconView
+              icon={entryToolIcon}
+              fallbackName={entryIconName}
+              className="block size-4 shrink-0 stroke-2"
+              muted
+            />
+          </span>
+        )
       }
       label={
         <div className="min-w-0 flex-1 overflow-hidden">
@@ -576,7 +629,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <span
               ref={labelRef}
               className={cn(
-                answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
+                answerPreview || mcpSignIn || edit || inlineChevron ? "min-w-0" : "min-w-0 flex-1",
                 "truncate",
                 headingClass,
               )}
@@ -602,10 +655,93 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   environmentId={ctx.activeThreadEnvironmentId}
                   linked
                 />
+              ) : edit && projected && ctx.onOpenToolDiff ? (
+                <InlineButton
+                  tone="muted"
+                  aria-label={gt("Open diff") + " · " + edit.fileName}
+                  onKeyDown={stopRowToggle}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    ctx.onOpenToolDiff?.({
+                      threadId: projected.sourceThreadId,
+                      itemId: projected.sourceItemId,
+                      revision: turnItemDetailRevision(edit),
+                    });
+                  }}
+                >
+                  <span className="font-normal">{edit.fileName}</span>
+                </InlineButton>
+              ) : readPath && threadRef ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span className="flex min-w-0 items-baseline gap-2" data-read-path="" />
+                    }
+                  >
+                    {directory !== undefined && (
+                      <span className="shrink-0 text-secondary-label">
+                        {workEntry.toolLifecycleStatus === "inProgress"
+                          ? desktopText(zh, "Reading")
+                          : desktopText(zh, "Read")}
+                      </span>
+                    )}
+                    {shellPath ? (
+                      <span className="truncate text-foreground">
+                        {shellPath.split("/").at(-1)}
+                      </span>
+                    ) : (
+                      <InlineButton
+                        aria-label={readPath}
+                        onKeyDown={stopRowToggle}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          useRightPanelStore.getState().openFile(threadRef, readPath);
+                        }}
+                      >
+                        <span className="truncate">
+                          {directory !== undefined ? readPath.split("/").at(-1) : previewText}
+                        </span>
+                      </InlineButton>
+                    )}
+                    {directory && (
+                      <span className="min-w-0 truncate text-secondary-label">{directory}</span>
+                    )}
+                  </TooltipTrigger>
+                  <TooltipPopup>{readPath}</TooltipPopup>
+                </Tooltip>
+              ) : compactCommand ? (
+                <span className="text-foreground">{compactCommand}</span>
               ) : (
                 previewText
               )}
             </span>
+            {edit && edit.additions != null && edit.deletions != null ? (
+              <DiffStatLabel
+                additions={edit.additions}
+                deletions={edit.deletions}
+                layout="inline"
+                className="shrink-0 text-xs"
+              />
+            ) : null}
+            {commandStatus && (
+              <span
+                className={cn(
+                  "shrink-0 text-xs",
+                  showFailedIndicator ? "text-destructive" : "text-secondary-label",
+                )}
+              >
+                {commandStatus}
+              </span>
+            )}
+            {inlineChevron && canExpandProjectedItem ? (
+              <ChevronRightIcon
+                aria-hidden
+                className={cn(
+                  "size-3.5 shrink-0 self-center text-icon-muted motion-safe:transition-transform",
+                  expanded && "rotate-90",
+                )}
+              />
+            ) : null}
             {answerPreview ? (
               <span
                 className={cn(
@@ -669,7 +805,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           !toolIconAcceptsTint(entryToolIcon) ? (
             <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
           ) : null}
-          {canExpandProjectedItem ? (
+          {canExpandProjectedItem && !inlineChevron ? (
             <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>
               <ChevronRightIcon
                 className={cn(

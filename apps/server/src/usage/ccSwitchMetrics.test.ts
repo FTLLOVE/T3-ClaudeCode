@@ -1,5 +1,7 @@
-import * as NodeFs from "node:fs";
-import * as NodeOs from "node:os";
+// @effect-diagnostics nodeBuiltinImport:off - Synchronous desktop filesystem access for local data and its test fixtures.
+import * as DateTime from "effect/DateTime";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -12,12 +14,12 @@ afterEach(() => {
   vi.useRealTimers();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
-    NodeFs.rmSync(dir, { recursive: true, force: true });
+    NodeFS.rmSync(dir, { recursive: true, force: true });
   }
 });
 
 function createFixtureDb(): string {
-  const dir = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "cc-switch-metrics-"));
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "cc-switch-metrics-"));
   tempDirs.push(dir);
   const dbPath = NodePath.join(dir, "cc-switch.db");
   const db = new NodeSqlite.DatabaseSync(dbPath);
@@ -45,7 +47,9 @@ function createFixtureDb(): string {
       status_code, session_id, created_at, input_token_semantics
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  const nowSec = Math.floor(new Date("2026-11-23T15:37:00+08:00").getTime() / 1000);
+  const nowSec = Math.floor(
+    DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-23T15:37:00+08:00")) / 1000,
+  );
   // Latest row is a short tool-call response (output < 200), previous row has valid speed
   insert.run(
     "r-3",
@@ -124,7 +128,7 @@ describe("readCcSwitchMetricsSnapshot", () => {
 
   it("computes latest row, fallback speed for short outputs, today summary, and per-model stats", () => {
     const dbPath = createFixtureDb();
-    const nowMs = new Date("2026-11-23T15:37:10+08:00").getTime();
+    const nowMs = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-23T15:37:10+08:00"));
     const snap = readCcSwitchMetricsSnapshot({ dbPath, appType: "agy", nowMs });
 
     expect(snap.available).toBe(true);
@@ -148,7 +152,7 @@ describe("readCcSwitchMetricsSnapshot", () => {
 
   it("respects input_token_semantics=1 for Codex cache hit rate and total tokens", () => {
     const dbPath = createFixtureDb();
-    const nowMs = new Date("2026-11-23T15:37:10+08:00").getTime();
+    const nowMs = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-23T15:37:10+08:00"));
     const snap = readCcSwitchMetricsSnapshot({ dbPath, appType: "codex", nowMs });
 
     expect(snap.available).toBe(true);
@@ -159,7 +163,7 @@ describe("readCcSwitchMetricsSnapshot", () => {
 
   it("returns statistics only for the matching session", () => {
     const dbPath = createFixtureDb();
-    const nowMs = new Date("2026-11-23T15:37:10+08:00").getTime();
+    const nowMs = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-23T15:37:10+08:00"));
     const snap = readCcSwitchMetricsSnapshot({
       dbPath,
       appType: "agy",
@@ -193,7 +197,7 @@ describe("readCcSwitchMetricsSnapshot", () => {
 describe("readCcSwitchLogsSnapshot", () => {
   it("returns paginated logs, summary, apps, and models without cost fields", () => {
     const dbPath = createFixtureDb();
-    const nowMs = new Date("2026-11-23T15:37:10+08:00").getTime();
+    const nowMs = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-23T15:37:10+08:00"));
     const snap = readCcSwitchLogsSnapshot({
       dbPath,
       range: "24h",
@@ -218,7 +222,9 @@ describe("readCcSwitchLogsSnapshot", () => {
 
   it("defaults to today range and excludes previous-day logs", () => {
     const dbPath = createFixtureDb();
-    const nextDayMorningMs = new Date("2026-11-24T09:00:00+08:00").getTime();
+    const nextDayMorningMs = DateTime.toEpochMillis(
+      DateTime.makeUnsafe("2026-11-24T09:00:00+08:00"),
+    );
     const todaySnap = readCcSwitchLogsSnapshot({
       dbPath,
       nowMs: nextDayMorningMs,
@@ -237,7 +243,7 @@ describe("readCcSwitchLogsSnapshot", () => {
 
   it("filters logs by appType and model", () => {
     const dbPath = createFixtureDb();
-    const nowMs = new Date("2026-11-23T15:37:10+08:00").getTime();
+    const nowMs = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-23T15:37:10+08:00"));
     const snap = readCcSwitchLogsSnapshot({
       dbPath,
       range: "24h",
@@ -254,7 +260,7 @@ describe("readCcSwitchLogsSnapshot", () => {
 
   it("writes forced refreshes back to the logs and metrics caches and exposes latestLogAtMs", () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-11-28T13:00:00+08:00"));
+    vi.setSystemTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-28T13:00:00+08:00")));
     const dbPath = createFixtureDb();
     const initialLogs = readCcSwitchLogsSnapshot({ dbPath, range: "all" });
     const initialMetrics = readCcSwitchMetricsSnapshot({
@@ -264,7 +270,9 @@ describe("readCcSwitchLogsSnapshot", () => {
       sessionId: "sess-agy-1",
     });
 
-    expect(initialLogs.latestLogAtMs).toBe(new Date("2026-11-23T15:37:00+08:00").getTime());
+    expect(initialLogs.latestLogAtMs).toBe(
+      DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-23T15:37:00+08:00")),
+    );
 
     vi.advanceTimersByTime(1_000);
 

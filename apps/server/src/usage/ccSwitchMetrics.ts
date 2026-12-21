@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- node:sqlite reads the local CC Switch database read-only.
-import * as NodeFs from "node:fs";
-import * as NodeOs from "node:os";
+import * as DateTime from "effect/DateTime";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
@@ -151,7 +152,7 @@ interface RawRequestRow {
 function defaultCcSwitchDbPath(): string {
   const envOverride = process.env.T3_CC_SWITCH_DB_PATH?.trim();
   if (envOverride) return envOverride;
-  return NodePath.join(NodeOs.homedir(), ".cc-switch", "cc-switch.db");
+  return NodePath.join(NodeOS.homedir(), ".cc-switch", "cc-switch.db");
 }
 
 function normalizeAppType(raw: string | null | undefined): string | null {
@@ -200,7 +201,7 @@ function computeMedian(values: ReadonlyArray<number>): number | null {
 }
 
 function localMidnightEpochSec(nowMs: number): number {
-  const date = new Date(nowMs);
+  const date = DateTime.toDateUtc(DateTime.makeUnsafe(nowMs));
   date.setHours(0, 0, 0, 0);
   return Math.floor(date.getTime() / 1000);
 }
@@ -224,10 +225,10 @@ const logsSnapshotCache = new Map<string, CcSwitchLogsSnapshot>();
 
 function readDbFileRevision(dbPath: string): string | null {
   try {
-    const main = NodeFs.statSync(dbPath);
+    const main = NodeFS.statSync(dbPath);
     let walPart = "none";
     try {
-      const wal = NodeFs.statSync(`${dbPath}-wal`);
+      const wal = NodeFS.statSync(`${dbPath}-wal`);
       walPart = `${wal.size}:${wal.mtimeMs}`;
     } catch {}
     return `${dbPath}|${main.size}:${main.mtimeMs}|${walPart}`;
@@ -252,7 +253,7 @@ export function readCcSwitchMetricsSnapshot(options?: {
   readonly nowMs?: number;
   readonly force?: boolean;
 }): CcSwitchMetricsSnapshot {
-  const nowMs = options?.nowMs ?? Date.now();
+  const nowMs = options?.nowMs ?? DateTime.toEpochMillis(DateTime.nowUnsafe());
   const dbPath = options?.dbPath ?? defaultCcSwitchDbPath();
   const requestedAppType = normalizeAppType(options?.appType);
   const range = normalizeRange(options?.range);
@@ -618,7 +619,7 @@ export function readCcSwitchLogsSnapshot(options?: {
   readonly nowMs?: number;
   readonly force?: boolean;
 }): CcSwitchLogsSnapshot {
-  const nowMs = options?.nowMs ?? Date.now();
+  const nowMs = options?.nowMs ?? DateTime.toEpochMillis(DateTime.nowUnsafe());
   const dbPath = options?.dbPath ?? defaultCcSwitchDbPath();
   const range = normalizeLogsRange(options?.range);
   const appType = normalizeAppType(options?.appType);
@@ -654,8 +655,7 @@ export function readCcSwitchLogsSnapshot(options?: {
 
   const canWriteCache = options?.nowMs === undefined;
   const canReadCache = canWriteCache && options?.force !== true;
-  const timeBucket =
-    range === "24h" ? Math.floor(nowMs / 60_000) : localMidnightEpochSec(nowMs);
+  const timeBucket = range === "24h" ? Math.floor(nowMs / 60_000) : localMidnightEpochSec(nowMs);
   const cacheKey = `${dbRevision}|${timeBucket}|${range}|${appType ?? ""}|${modelFilter ?? ""}|${statusFilter}|${requestedPage}|${pageSize}`;
   if (canWriteCache && cachedDbRevision !== dbRevision) {
     metricsSnapshotCache.clear();
@@ -673,9 +673,7 @@ export function readCcSwitchLogsSnapshot(options?: {
   try {
     db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
     const nowSec = Math.floor(nowMs / 1000);
-    const todayStart = new Date(nowMs);
-    todayStart.setHours(0, 0, 0, 0);
-    const startOfTodaySec = Math.floor(todayStart.getTime() / 1000);
+    const startOfTodaySec = localMidnightEpochSec(nowMs);
     const sinceSec =
       range === "today"
         ? startOfTodaySec
@@ -687,28 +685,26 @@ export function readCcSwitchLogsSnapshot(options?: {
               ? nowSec - 30 * 86_400
               : 0;
 
-    const allInRange = (
-      sinceSec > 0
-        ? db
-            .prepare(
-              `SELECT request_id, app_type, model, input_tokens, output_tokens,
+    const allInRange = (sinceSec > 0
+      ? db
+          .prepare(
+            `SELECT request_id, app_type, model, input_tokens, output_tokens,
                       cache_read_tokens, cache_creation_tokens, latency_ms, first_token_ms,
                       status_code, created_at, input_token_semantics
                FROM proxy_request_logs
                WHERE created_at >= ?
                ORDER BY created_at DESC`,
-            )
-            .all(sinceSec)
-        : db
-            .prepare(
-              `SELECT request_id, app_type, model, input_tokens, output_tokens,
+          )
+          .all(sinceSec)
+      : db
+          .prepare(
+            `SELECT request_id, app_type, model, input_tokens, output_tokens,
                       cache_read_tokens, cache_creation_tokens, latency_ms, first_token_ms,
                       status_code, created_at, input_token_semantics
                FROM proxy_request_logs
                ORDER BY created_at DESC`,
-            )
-            .all()
-    ) as unknown as ReadonlyArray<RawRequestRow>;
+          )
+          .all()) as unknown as ReadonlyArray<RawRequestRow>;
 
     const availableAppSet = new Set<string>();
     const availableModelSet = new Set<string>();
@@ -913,7 +909,9 @@ export function readCcSwitchLogsSnapshot(options?: {
             ? Math.min(100, (bucket.cacheReadTokens / bucket.totalInputForCache) * 100)
             : null,
         avgTokensPerSecond:
-          bucket.speedLatencySum > 0 ? (bucket.speedOutputSum * 1000) / bucket.speedLatencySum : null,
+          bucket.speedLatencySum > 0
+            ? (bucket.speedOutputSum * 1000) / bucket.speedLatencySum
+            : null,
         medianFirstTokenMs: computeMedian(bucket.ttfts),
       }))
       .toSorted((a, b) => b.requests - a.requests || b.totalTokens - a.totalTokens);
@@ -933,7 +931,9 @@ export function readCcSwitchLogsSnapshot(options?: {
             ? Math.min(100, (bucket.cacheReadTokens / bucket.totalInputForCache) * 100)
             : null,
         avgTokensPerSecond:
-          bucket.speedLatencySum > 0 ? (bucket.speedOutputSum * 1000) / bucket.speedLatencySum : null,
+          bucket.speedLatencySum > 0
+            ? (bucket.speedOutputSum * 1000) / bucket.speedLatencySum
+            : null,
         medianFirstTokenMs: computeMedian(bucket.ttfts),
       }))
       .toSorted((a, b) => b.requests - a.requests || b.totalTokens - a.totalTokens);
@@ -957,9 +957,10 @@ export function readCcSwitchLogsSnapshot(options?: {
         cacheReadTokens,
         cacheCreationTokens,
         cacheHitRate:
-          totalInputForCache > 0 ? Math.min(100, (cacheReadTokens / totalInputForCache) * 100) : null,
-        avgTokensPerSecond:
-          speedLatencySum > 0 ? (speedOutputSum * 1000) / speedLatencySum : null,
+          totalInputForCache > 0
+            ? Math.min(100, (cacheReadTokens / totalInputForCache) * 100)
+            : null,
+        avgTokensPerSecond: speedLatencySum > 0 ? (speedOutputSum * 1000) / speedLatencySum : null,
         medianFirstTokenMs: computeMedian(allTtfts),
       },
       logs,

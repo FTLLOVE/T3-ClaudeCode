@@ -86,7 +86,7 @@ function mergeIntervalsDurationMs(
 }
 
 /** Rough BPE estimate when a provider adapter omits outputTokens (e.g. ACP without usage). */
-export function estimateOutputTokensFromText(text: string): number {
+function estimateOutputTokensFromText(text: string): number {
   if (!text) return 0;
   let cjkCount = 0;
   let otherCount = 0;

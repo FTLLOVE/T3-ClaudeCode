@@ -303,8 +303,12 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
             </span>
             {item.additions !== undefined || item.deletions !== undefined ? (
               <span>
-                <span className="text-diff-addition">+{formatDiffCount(item.additions ?? 0)}</span>{" "}
-                <span className="text-diff-deletion">-{formatDiffCount(item.deletions ?? 0)}</span>
+                {item.additions !== undefined ? (
+                  <span className="text-diff-addition">+{formatDiffCount(item.additions)}</span>
+                ) : null}{" "}
+                {item.deletions !== undefined ? (
+                  <span className="text-diff-deletion">-{formatDiffCount(item.deletions)}</span>
+                ) : null}
               </span>
             ) : null}
             {props.onOpenToolDiff ? (

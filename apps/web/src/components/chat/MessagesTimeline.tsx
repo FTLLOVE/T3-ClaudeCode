@@ -27,7 +27,7 @@ import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/s
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { observeResize } from "~/lib/observeResize";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { LOCAL_CUSTOM_DESKTOP, useLocalLiveWorkFold } from "../../localCustom";
+import { LOCAL_CUSTOM_DESKTOP, useLocalTranscriptView } from "../../localCustom";
 import { useIsZhLocale } from "../../localCustomI18n";
 
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
@@ -94,6 +94,7 @@ import {
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   liveAnswerPreview,
+  localActivityEntry,
   localActivityLabel,
   type MessagesTimelineRow,
   type TimelineLatestRun,
@@ -348,6 +349,19 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   );
 }
 
+function scrollWithHold(
+  viewport: TimelineViewport | null,
+  scrollNode: HTMLElement,
+  endOffset: number,
+) {
+  const releaseHold = viewport?.holdProgrammaticScroll();
+  try {
+    scrollNode.scrollTo({ top: endOffset, behavior: "instant" });
+  } finally {
+    releaseHold?.();
+  }
+}
+
 const ConversationTimeline = memo(function ConversationTimeline({
   pendingApprovals = EMPTY_PENDING_APPROVALS,
   heldApprovalRequestIds,
@@ -482,6 +496,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setExpandedWorkGroupIds(paintedExpandedWorkGroupIds);
     setExpandedAttemptIds(paintedExpandedAttemptIds);
   }
+  const viewportRef = useRef<TimelineViewport | null>(null);
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
   const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
@@ -659,7 +674,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }
 
   const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
-  const [foldLiveSteps] = useLocalLiveWorkFold();
+  const [view] = useLocalTranscriptView();
+  const foldLiveSteps = view === "summary";
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
   );
@@ -773,6 +789,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
+    workspaceRoot,
     timelineEntries,
     pendingApprovalRequestIds,
     latestRun,
@@ -789,6 +806,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     availableRevertTurnCounts,
     worktreeSetup,
     toolCallVisibility,
+    transcriptView:
+      LOCAL_CUSTOM_DESKTOP && !findActive && toolCallVisibility === "showAll" && view !== "summary"
+        ? view
+        : undefined,
+    awaitingUser: LOCAL_CUSTOM_DESKTOP && awaitingUser !== null,
     hideThinkingOnly:
       LOCAL_CUSTOM_DESKTOP && !findActive && foldLiveSteps && toolCallVisibility === "showAll",
     localSummary: liveSummaryId === null ? undefined : summaryExpanded ? "expanded" : "collapsed",
@@ -831,7 +853,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const nextOpening = nextListOpening(listOpening, !showsEmptyState, listIdentityKey);
   if (nextOpening !== listOpening) setListOpening(nextOpening);
   const listOpenedOn = nextOpening.mounted ? nextOpening.identity : null;
-  const viewportRef = useRef<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const listIdentityKeyRef = useRef(listIdentityKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps LegendList size callbacks aligned with the committed thread identity
@@ -1132,12 +1153,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       clientHeight: scrollNode.clientHeight,
     });
     if (endOffset !== null) {
-      const releaseHold = viewportRef.current?.holdProgrammaticScroll();
-      try {
-        scrollNode.scrollTo({ top: endOffset, behavior: "instant" });
-      } finally {
-        releaseHold?.();
-      }
+      scrollWithHold(viewportRef.current, scrollNode, endOffset);
     }
   });
   const handleContentSizeChanged = useStableCallback((scheduledIdentity: string) => {
@@ -1335,6 +1351,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     latestRun?.startedAt != null
       ? worktreeSetup
       : null;
+  const current = liveSummaryId
+    ? localActivityEntry(timelineEntries, runningRunId ?? latestRun?.runId ?? null)
+    : undefined;
   const activityState: TimelineRowActivityState = {
     isWorking,
     isCompacting: compactionAwaitingRow,
@@ -1345,9 +1364,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     providerStartingLabel,
     latestRunId: latestRun?.runId ?? null,
     liveSummaryId,
+    activeTurnStartedAt,
+    liveSummaryEntry:
+      current?.kind === "work" && current.entry.toolLifecycleStatus === "inProgress"
+        ? current.entry
+        : undefined,
     summaryExpanded,
     liveAnswerPreview: liveSummaryId
-      ? localActivityLabel(timelineEntries, chineseUi)
+      ? localActivityLabel(timelineEntries, chineseUi, current)
       : isWorking && toolCallVisibility === "zen"
         ? liveAnswerPreview(timelineEntries)
         : null,

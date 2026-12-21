@@ -1,3 +1,5 @@
+import { desktopText } from "~/localCustomI18n";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { OrchestrationV2PlanStep } from "@t3tools/contracts";
 import {
@@ -8,7 +10,7 @@ import {
   LoaderCircleIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { cn } from "~/lib/utils";
 import { getActiveLocale } from "../../i18n/messages";
 import { isZhLocale, useIsZhLocale } from "../../localCustomI18n";
@@ -36,37 +38,20 @@ export function useAutoHideLocalTaskProgress(
   progress: LocalTaskProgress | null,
   autoHideDelayMs = 2000,
 ): boolean {
-  const seenActiveKeysRef = useRef<Set<string>>(new Set());
-  const [hiddenKey, setHiddenKey] = useState<string | null>(null);
-  const progressId = progress?.id ?? null;
-  const progressHistorical = progress?.historical ?? false;
-  const progressComplete = progress?.complete ?? false;
-  const completionKey = progress ? buildLocalTaskCompletionKey(progress) : null;
-  const activeKey = progressId ? `${threadKey}::${progressId}` : null;
-  const fullHiddenKey = activeKey && completionKey ? `${activeKey}::${completionKey}` : null;
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const key = progress && !progress.historical ? `${threadKey}::${progress.id}` : null;
+  const running = key !== null && !progress?.complete;
+  const completing = key !== null && key === activeKey && progress?.complete === true;
+  if (running && key !== activeKey) setActiveKey(key);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedule dismissal only for a task seen before completion
   useEffect(() => {
-    if (!activeKey || !fullHiddenKey || progressHistorical) return;
-    if (!progressComplete) {
-      seenActiveKeysRef.current.add(activeKey);
-      if (hiddenKey === fullHiddenKey) {
-        setHiddenKey(null);
-      }
-      return;
-    }
-    if (!seenActiveKeysRef.current.has(activeKey)) return;
-    if (hiddenKey === fullHiddenKey) return;
-    const timer = window.setTimeout(() => {
-      setHiddenKey(fullHiddenKey);
-    }, autoHideDelayMs);
+    if (!completing) return;
+    const timer = window.setTimeout(() => setActiveKey(null), autoHideDelayMs);
     return () => window.clearTimeout(timer);
-  }, [activeKey, autoHideDelayMs, fullHiddenKey, hiddenKey, progressComplete, progressHistorical]);
+  }, [completing, autoHideDelayMs]);
 
-  if (!progress || !activeKey || !fullHiddenKey) return false;
-  if (progress.historical) return false;
-  if (!progress.complete) return true;
-  if (!seenActiveKeysRef.current.has(activeKey)) return false;
-  return hiddenKey !== fullHiddenKey;
+  return running || completing;
 }
 
 function extractFallbackStepsFromUpdateStepsTool(
@@ -158,24 +143,14 @@ export function resolveLocalTaskProgress(
   const running = working && !historical && !complete;
   const status =
     run?.status === "interrupted" || run?.status === "cancelled"
-      ? isZh
-        ? "已中断"
-        : "Interrupted"
+      ? desktopText(isZh, "Interrupted")
       : run?.status === "failed"
-        ? isZh
-          ? "失败"
-          : "Failed"
+        ? desktopText(isZh, "Failed")
         : complete
-          ? isZh
-            ? "已完成"
-            : "Completed"
+          ? desktopText(isZh, "Completed")
           : running
-            ? isZh
-              ? "运行中"
-              : "Running"
-            : isZh
-              ? "未完成"
-              : "Incomplete";
+            ? desktopText(isZh, "Running")
+            : desktopText(isZh, "Incomplete");
   return {
     id: resolvedId,
     steps: effectiveSteps,
@@ -183,7 +158,7 @@ export function resolveLocalTaskProgress(
     complete,
     running,
     historical,
-    label: `${historical ? (isZh ? "上次任务" : "Previous tasks") : isZh ? "任务进度" : "Task progress"} · ${status}`,
+    label: `${historical ? desktopText(isZh, "Previous tasks") : desktopText(isZh, "Task progress")} · ${status}`,
   };
 }
 
@@ -203,7 +178,7 @@ export function LocalTimelineTaskCard({
   const [override, setOverride] = useState<{ running: boolean; open: boolean }>();
   const open = !docked || (override?.running === running ? override.open : running);
   const headerClass =
-    "grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(1rem,14%)_auto] items-center gap-2 py-2 ps-3 pe-1 text-left text-[12.5px] font-medium leading-5 text-muted-foreground";
+    "grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(1rem,14%)_auto] items-center gap-2 py-2 ps-3 pe-1 text-left text-xs font-medium leading-5 text-muted-foreground";
   const header = (
     <>
       <span className={cn("min-w-0", docked ? "truncate" : "break-words")} data-local-task-label>
@@ -216,18 +191,18 @@ export function LocalTimelineTaskCard({
             className={cn(
               "min-w-0 flex-1",
               step.status === "completed"
-                ? "bg-[var(--t3-details-accent,var(--primary))]"
-                : "bg-[var(--t3-details-track,var(--muted-foreground))]",
+                ? "bg-desktop-accent"
+                : running && step.status === "running"
+                  ? "bg-desktop-progress"
+                  : "bg-desktop-track",
             )}
           />
         ))}
       </span>
-      <span className="flex items-center gap-2 text-[12.5px] font-medium tabular-nums">
+      <span className="flex items-center gap-2 text-xs font-medium tabular-nums">
         <span
           data-local-task-count
-          className={
-            complete ? "text-[var(--t3-details-accent,var(--primary))]" : "text-foreground"
-          }
+          className={complete ? "text-desktop-accent" : "text-foreground"}
         >
           {complete ? "✓ " : ""}
           {completed}/{steps.length}
@@ -241,11 +216,11 @@ export function LocalTimelineTaskCard({
 
   return (
     <section
-      aria-label={isZh ? "任务进度" : "Task progress"}
+      aria-label={desktopText(isZh, "Task progress")}
       data-local-task-progress={docked ? "dock" : "details"}
       className={
         docked
-          ? "mb-2 shrink-0 overflow-hidden rounded-[8px] border border-border bg-popover shadow-sm"
+          ? "mb-2 shrink-0 overflow-hidden rounded-lg border border-border bg-popover shadow-sm"
           : "border-t border-border"
       }
     >
@@ -266,15 +241,22 @@ export function LocalTimelineTaskCard({
         ) : (
           <div className={headerClass}>{header}</div>
         )}
-        <button
-          type="button"
-          aria-label={isZh ? "关闭任务进度" : "Dismiss task progress"}
-          title={isZh ? "关闭任务进度" : "Dismiss task progress"}
-          onClick={onDismiss}
-          className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-ring"
-        >
-          <XIcon aria-hidden className="size-3.5" />
-        </button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label={desktopText(isZh, "Dismiss task progress")}
+
+                onClick={onDismiss}
+                className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-ring"
+              >
+                <XIcon aria-hidden className="size-3.5" />
+              </button>
+            }
+          />
+          <TooltipPopup>{desktopText(isZh, "Dismiss task progress")}</TooltipPopup>
+        </Tooltip>
       </div>
       <ol
         id={id}
@@ -282,8 +264,8 @@ export function LocalTimelineTaskCard({
         className={cn(
           "border-t border-border px-3 py-2",
           docked
-            ? "max-h-[min(26dvh,12rem)] space-y-1.5 overflow-y-auto overscroll-contain text-[13px] leading-[20px]"
-            : "space-y-1 text-[12.5px] leading-[19px]",
+            ? "max-h-[min(26dvh,12rem)] space-y-1.5 overflow-y-auto overscroll-contain text-sm leading-5"
+            : "space-y-1 text-xs leading-5",
         )}
       >
         {steps.map((step) => {
@@ -301,24 +283,16 @@ export function LocalTimelineTaskCard({
               <Icon
                 aria-label={
                   done
-                    ? isZh
-                      ? "已完成"
-                      : "Completed"
+                    ? desktopText(isZh, "Completed")
                     : active
-                      ? isZh
-                        ? "运行中"
-                        : "Running"
+                      ? desktopText(isZh, "Running")
                       : step.status === "running"
-                        ? isZh
-                          ? "已停止"
-                          : "Stopped"
-                        : isZh
-                          ? "待办"
-                          : "Pending"
+                        ? desktopText(isZh, "Stopped")
+                        : desktopText(isZh, "Pending")
                 }
                 className={cn(
                   "mt-[3px] size-3.5 shrink-0 text-muted-foreground",
-                  (done || active) && "text-[var(--t3-details-accent,var(--primary))]",
+                  (done || active) && "text-desktop-accent",
                   active && "motion-safe:animate-spin",
                 )}
               />

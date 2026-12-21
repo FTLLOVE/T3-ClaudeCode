@@ -4561,72 +4561,78 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
 
-const ACP_TODO_STEPS_TOOL_NAME_RE = /^(?:run\s+)?(?:update_steps|update_plan|todo_?write)$/i;
+          const ACP_TODO_STEPS_TOOL_NAME_RE =
+            /^(?:run\s+)?(?:update_steps|update_plan|todo_?write)$/i;
 
-function isAcpTodoStepsToolCall(toolCall: AcpToolCallState): boolean {
-  const title = toolCall.title?.trim();
-  if (title && ACP_TODO_STEPS_TOOL_NAME_RE.test(title)) return true;
-  const meta = unknownRecord(toolCall.data._meta);
-  const metaToolName =
-    typeof meta?.toolName === "string"
-      ? meta.toolName.trim()
-      : typeof meta?.name === "string"
-        ? meta.name.trim()
-        : undefined;
-  return Boolean(metaToolName && ACP_TODO_STEPS_TOOL_NAME_RE.test(metaToolName));
-}
+          function isAcpTodoStepsToolCall(toolCall: AcpToolCallState): boolean {
+            const title = toolCall.title?.trim();
+            if (title && ACP_TODO_STEPS_TOOL_NAME_RE.test(title)) return true;
+            const meta = unknownRecord(toolCall.data._meta);
+            const metaToolName =
+              typeof meta?.toolName === "string"
+                ? meta.toolName.trim()
+                : typeof meta?.name === "string"
+                  ? meta.name.trim()
+                  : undefined;
+            return Boolean(metaToolName && ACP_TODO_STEPS_TOOL_NAME_RE.test(metaToolName));
+          }
 
-function extractTodoListPlanFromToolCall(
-  toolCall: AcpToolCallState,
-): Extract<AcpPlanUpdate, { readonly kind: "items" }> | undefined {
-  if (!isAcpTodoStepsToolCall(toolCall)) return undefined;
-  const rawInput = unknownRecord(toolCall.data.rawInput);
-  if (!rawInput) return undefined;
-  const rawSteps = Array.isArray(rawInput.steps)
-    ? rawInput.steps
-    : Array.isArray(rawInput.plan)
-      ? rawInput.plan
-      : Array.isArray(rawInput.todos)
-        ? rawInput.todos
-        : undefined;
-  if (!rawSteps || rawSteps.length === 0) return undefined;
-  const plan: Array<{
-    readonly step: string;
-    readonly status: "pending" | "inProgress" | "completed" | "cancelled";
-  }> = [];
-  for (const entry of rawSteps) {
-    const record = unknownRecord(entry);
-    if (!record) continue;
-    const rawText =
-      typeof record.title === "string"
-        ? record.title
-        : typeof record.step === "string"
-          ? record.step
-          : typeof record.content === "string"
-            ? record.content
-            : typeof record.text === "string"
-              ? record.text
-              : "";
-    const step = rawText.trim();
-    if (step.length === 0) continue;
-    const rawStatus = typeof record.status === "string" ? record.status.trim().toLowerCase() : "";
-    const status: "pending" | "inProgress" | "completed" | "cancelled" =
-      rawStatus === "done" || rawStatus === "completed"
-        ? "completed"
-        : rawStatus === "in_progress" || rawStatus === "inprogress" || rawStatus === "running"
-          ? "inProgress"
-          : rawStatus === "skipped" || rawStatus === "cancelled" || rawStatus === "canceled"
-            ? "cancelled"
-            : "pending";
-    plan.push({ step, status });
-  }
-  if (plan.length === 0) return undefined;
-  return {
-    nativePlanId: "update_steps",
-    kind: "items",
-    plan,
-  };
-}
+          function extractTodoListPlanFromToolCall(
+            toolCall: AcpToolCallState,
+          ): Extract<AcpPlanUpdate, { readonly kind: "items" }> | undefined {
+            if (!isAcpTodoStepsToolCall(toolCall)) return undefined;
+            const rawInput = unknownRecord(toolCall.data.rawInput);
+            if (!rawInput) return undefined;
+            const rawSteps = Array.isArray(rawInput.steps)
+              ? rawInput.steps
+              : Array.isArray(rawInput.plan)
+                ? rawInput.plan
+                : Array.isArray(rawInput.todos)
+                  ? rawInput.todos
+                  : undefined;
+            if (!rawSteps || rawSteps.length === 0) return undefined;
+            const plan: Array<{
+              readonly step: string;
+              readonly status: "pending" | "inProgress" | "completed" | "cancelled";
+            }> = [];
+            for (const entry of rawSteps) {
+              const record = unknownRecord(entry);
+              if (!record) continue;
+              const rawText =
+                typeof record.title === "string"
+                  ? record.title
+                  : typeof record.step === "string"
+                    ? record.step
+                    : typeof record.content === "string"
+                      ? record.content
+                      : typeof record.text === "string"
+                        ? record.text
+                        : "";
+              const step = rawText.trim();
+              if (step.length === 0) continue;
+              const rawStatus =
+                typeof record.status === "string" ? record.status.trim().toLowerCase() : "";
+              const status: "pending" | "inProgress" | "completed" | "cancelled" =
+                rawStatus === "done" || rawStatus === "completed"
+                  ? "completed"
+                  : rawStatus === "in_progress" ||
+                      rawStatus === "inprogress" ||
+                      rawStatus === "running"
+                    ? "inProgress"
+                    : rawStatus === "skipped" ||
+                        rawStatus === "cancelled" ||
+                        rawStatus === "canceled"
+                      ? "cancelled"
+                      : "pending";
+              plan.push({ step, status });
+            }
+            if (plan.length === 0) return undefined;
+            return {
+              nativePlanId: "update_steps",
+              kind: "items",
+              plan,
+            };
+          }
 
           // Monitor TaskOutput resembles subagent hydration; do not invent a subagent.
           const todoPlanFromTool = extractTodoListPlanFromToolCall(toolCall);
@@ -5067,11 +5073,13 @@ function extractTodoListPlanFromToolCall(
           if (planState === undefined) {
             const nativeItemId = `${context.nativeTurnId}:plan:${encodeURIComponent(update.nativePlanId)}`;
             planState = {
-              id: yield* idAllocator.allocate.plan({
-                threadId: context.input.threadId,
-                runId: context.input.runId,
-                driver,
-              }),
+              id: yield* idAllocator.allocate
+                .plan({
+                  threadId: context.input.threadId,
+                  runId: context.input.runId,
+                  driver,
+                })
+                .pipe(Effect.orDie),
               startedAt: now,
               origin: {
                 runId: context.input.runId,

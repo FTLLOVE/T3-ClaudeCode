@@ -121,6 +121,8 @@ export interface TimelineRowActivityState {
   backgroundWorktreeSetup: WorktreeSetupSnapshot | null;
   liveAnswerPreview: string | null;
   liveSummaryId?: string | null;
+  activeTurnStartedAt?: string | null;
+  liveSummaryEntry?: TimelineWorkEntry | undefined;
   summaryExpanded?: boolean;
 }
 
@@ -141,6 +143,7 @@ export interface WorkGroupViewedImage {
 
 export const WorkGroupViewCtx = createContext<{
   state: WorkGroupViewState;
+  readDirectories?: ReadonlyMap<string, string> | undefined;
   viewedImages: ReadonlyArray<WorkGroupViewedImage>;
   onToggleEntry: (collapsed: boolean, entryId: string) => void;
   onContentReady?: ((entryId: string) => void) | undefined;

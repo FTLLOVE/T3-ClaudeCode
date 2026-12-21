@@ -23,6 +23,7 @@ export function WorkLogBlock({
 }) {
   return (
     <div
+      data-work-layout={layout}
       className={
         continues || layout === "group-header"
           ? "pb-0"
@@ -60,6 +61,7 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
   return (
     <div
       {...lineProps}
+      data-work-line=""
       className={cn(
         "flex min-h-6 min-w-0 gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none",
         wrapLabel ? "items-start" : "items-center",

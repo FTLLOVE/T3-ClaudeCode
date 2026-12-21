@@ -1,3 +1,4 @@
+import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
@@ -29,6 +30,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
   } = props;
   const inlineSize = usePreviewPanelInlineSize({
     container: workspaceLayoutElement,
+    defaultWidthFraction: LOCAL_CUSTOM_DESKTOP && !sheet ? 0.4 : undefined,
     widthStorageKey,
   });
   if (!sheet) {
