@@ -555,14 +555,28 @@ export type TimelineLatestRun = Pick<
 
 const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
+interface StandardProgressRecentStep {
+  readonly id: string;
+  readonly stageLabel: string;
+  readonly label: string;
+  readonly status: "running" | "completed" | "failed";
+}
+
 interface StandardProgressRow {
   readonly label: string;
   readonly expandable: boolean;
+  readonly canExpandFullDetails?: boolean;
   readonly active?: WorkLogEntry | "thinking";
   readonly showTimer?: boolean;
   readonly metaLabel?: string;
   readonly metaTone?: "muted" | "error";
   readonly stepCount?: number;
+  readonly stageLabel?: string;
+  readonly transitionKey?: string;
+  readonly milestoneLabel?: string;
+  readonly milestoneTone?: "muted" | "error";
+  readonly recentSteps?: ReadonlyArray<StandardProgressRecentStep>;
+  readonly totalSteps?: number;
 }
 
 export type MessagesTimelineRow = MessagesTimelineRowContent & {
@@ -1706,66 +1720,454 @@ function activityDescription(current: TimelineEntry | undefined, zh: boolean) {
   return desktopText(zh, "Working");
 }
 
-function toolActivityDescription(work: WorkLogEntry, zh: boolean, standard = false) {
-  const done = standard && work.toolLifecycleStatus === "completed";
-  const command = work.command?.trim().slice(0, 256) ?? "";
-  const cmd = standard && command ? commandDisplayText(command) : command;
-  const action = toolGroupAction(work);
-  if (standard && work.itemType === "dynamic_tool") {
-    const presentation = resolveWorkEntryToolPresentation(work, undefined, m);
-    if (presentation && (!zh || hasChineseText(presentation.displayName))) {
-      return presentation.displayName;
-    }
-    const item = work.structuredPayload;
-    if (!done && item?.type === "dynamic_tool") {
-      const title = dynamicToolTitle(item.toolName, item.input, item.title, m);
-      if (title && (!zh || hasChineseText(title))) return title;
+type ProgressStageKind =
+  | "think"
+  | "read"
+  | "search"
+  | "edit"
+  | "verify"
+  | "build"
+  | "run"
+  | "reply"
+  | "wait";
+
+function stageLabelText(stage: ProgressStageKind, zh: boolean): string {
+  switch (stage) {
+    case "think":
+      return desktopText(zh, "Think");
+    case "read":
+      return desktopText(zh, "Read");
+    case "search":
+      return desktopText(zh, "Search");
+    case "edit":
+      return desktopText(zh, "Edit");
+    case "verify":
+      return desktopText(zh, "Verify");
+    case "build":
+      return desktopText(zh, "Build");
+    case "run":
+      return desktopText(zh, "Run");
+    case "reply":
+      return desktopText(zh, "Reply");
+    case "wait":
+      return desktopText(zh, "Wait");
+  }
+}
+
+const GENERIC_SHELL_BUILTINS = new Set([
+  "echo",
+  "printf",
+  "true",
+  "false",
+  "test",
+  "[",
+  "cd",
+  "pwd",
+  "export",
+  "set",
+  "unset",
+  "sh",
+  "bash",
+  "zsh",
+  "env",
+  "source",
+  ".",
+]);
+
+const SUBCOMMAND_PROGRAMS = new Set(["git", "pnpm", "npm", "yarn", "bun", "vp", "docker", "cargo"]);
+
+// 剥离前置目录切换、环境变量与包管理工作区包装，便于识别真实执行动作。
+function unwrapShellCommand(rawCommand: string): {
+  readonly core: string;
+  readonly normalized: string;
+} {
+  const base = commandDisplayText(rawCommand).trim();
+  const stripEnv = (segment: string) =>
+    segment
+      .replace(/^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S+)\s+)+/, "")
+      .trim();
+  const isSetupSegment = (segment: string) =>
+    /^(?:cd|pushd|popd|export|unset|set|source|\.|true)\b/.test(segment);
+
+  let core = stripEnv(base);
+  if (!base.includes("<<") && /(?:&&|;)/.test(base)) {
+    const candidates = base
+      .split(/\s*(?:&&|;)\s*/)
+      .map((part) => stripEnv(part.trim()))
+      .filter((part) => part.length > 0 && !isSetupSegment(part));
+    if (candidates.length > 0) {
+      core = candidates[0]!;
+      const last = candidates.at(-1)!;
+      if (
+        candidates.length > 1 &&
+        /\b(?:typecheck|tsc|tsgo|lint|oxlint|eslint|knip|fmt|prettier|vitest|pytest|jest|test|build)\b/i.test(
+          last,
+        )
+      ) {
+        core = last;
+      }
     }
   }
-  if (action === "browser" || /^(?:npx\s+)?(?:ego-browser|playwright|agent-browser)\b/i.test(cmd))
-    return desktopText(zh, done ? "Checked page" : "Checking page");
+  const normalized = core
+    .replace(
+      /^((?:pnpm|npm|yarn|bun|vp)\s+)(?:(?:--filter|-F|--dir|-C|--cwd|--prefix)\s+\S+\s+|(?:-w|--workspace-root)\s+)+/i,
+      "$1",
+    )
+    .trim();
+  return { core, normalized };
+}
+
+function extractTestFileName(cmd: string): string | null {
+  const match =
+    /(?:^|\s)(["']?)([\w./@-]+(?:\.(?:test|spec)|_test)\.[cm]?[jt]sx?|[\w./@-]+_test\.(?:go|py)|test_[\w./@-]+\.py)\1(?=\s|$)/i.exec(
+      cmd,
+    );
+  const raw = match?.[2];
+  if (!raw || /[\r\n]/.test(raw)) return null;
+  return fileDisplayName(raw);
+}
+
+function formatFileTarget(files: readonly string[], zh: boolean): string | null {
+  const clean = files.filter((file) => file && !/[\r\n]/.test(file));
+  const first = clean[0];
+  if (!first) return null;
+  const firstName = fileDisplayName(first);
+  if (clean.length === 1) return firstName;
+  return zh ? `${firstName} 等 ${clean.length} 个文件` : `${firstName} +${clean.length - 1} files`;
+}
+
+function safeCommandProgramLabel(coreCmd: string): string | null {
+  const program = commandProgramName(coreCmd);
+  if (!program || GENERIC_SHELL_BUILTINS.has(program.toLowerCase())) return null;
+  if (!/^[\w.-]{1,28}$/.test(program)) return null;
+  if (SUBCOMMAND_PROGRAMS.has(program.toLowerCase())) {
+    const tokens = coreCmd.split(/\s+/);
+    const sub = tokens[1];
+    if (sub && /^[a-z][a-z0-9:-]{0,20}$/i.test(sub) && !sub.startsWith("-")) {
+      return `${program} ${sub}`;
+    }
+  }
+  return program;
+}
+
+function describeShellCommand(
+  rawCommand: string,
+  zh: boolean,
+  done: boolean,
+  allowProgramFallback: boolean,
+): { readonly label: string; readonly stage: ProgressStageKind } | null {
+  const { core, normalized } = unwrapShellCommand(rawCommand);
+  if (!normalized) return null;
+
+  if (/^(?:npx\s+)?(?:ego-browser|playwright|agent-browser)\b/i.test(normalized)) {
+    return { label: desktopText(zh, done ? "Checked page" : "Checking page"), stage: "run" };
+  }
+  if (/^(?:rg|grep|find|fd|git\s+grep)\b/i.test(normalized)) {
+    return { label: desktopText(zh, done ? "Searched code" : "Searching code"), stage: "search" };
+  }
+  if (/^git\s+(?:diff|status|show|log)\b/i.test(normalized)) {
+    return {
+      label: desktopText(zh, done ? "Reviewed changes" : "Reviewing changes"),
+      stage: "read",
+    };
+  }
+  if (
+    /^(?:(?:npx|bunx|pnpm|npm|yarn|bun|vp)\s+(?:run\s+|exec\s+)?)?(?:[\w:-]*typecheck|tsc|tsgo|effect-tsgo)\b/i.test(
+      normalized,
+    )
+  ) {
+    return {
+      label: desktopText(zh, done ? "Ran typecheck" : "Running typecheck"),
+      stage: "verify",
+    };
+  }
+  if (
+    /^(?:(?:npx|bunx|pnpm|npm|yarn|bun|vp)\s+(?:run\s+|exec\s+)?)?(?:[\w:-]*lint|oxlint|eslint|biome|ruff|golangci-lint|check:changed)\b/i.test(
+      normalized,
+    )
+  ) {
+    return { label: desktopText(zh, done ? "Ran lint" : "Running lint"), stage: "verify" };
+  }
+  if (/^(?:(?:npx|bunx|pnpm|npm|yarn|bun|vp)\s+(?:run\s+|exec\s+)?)?knip\b/i.test(normalized)) {
+    return {
+      label: desktopText(zh, done ? "Checked unused exports" : "Checking unused exports"),
+      stage: "verify",
+    };
+  }
+  if (
+    /^(?:(?:npx|bunx|pnpm|npm|yarn|bun|vp)\s+(?:run\s+|exec\s+)?)?(?:fmt(?::\w+)?|format|prettier|oxfmt)\b/i.test(
+      normalized,
+    )
+  ) {
+    return {
+      label: desktopText(zh, done ? "Checked format" : "Checking format"),
+      stage: "verify",
+    };
+  }
+  if (
+    /^(?:(?:npx|bunx)\s+)?(?:vitest|pytest|jest|go\s+test|(?:npm|pnpm|yarn|bun|vp)\s+(?:run\s+)?test(?::\w+)?)\b/i.test(
+      normalized,
+    )
+  ) {
+    const testFile = extractTestFileName(core);
+    if (testFile) {
+      return {
+        label: desktopText(zh, done ? "Ran test {value}" : "Running test {value}", testFile),
+        stage: "verify",
+      };
+    }
+    return { label: desktopText(zh, done ? "Ran tests" : "Running tests"), stage: "verify" };
+  }
+  if (/^(?:(?:go|cargo|npm|pnpm|yarn|bun|vp)\s+(?:run\s+)?)?build(?::\w+)?\b/i.test(normalized)) {
+    return {
+      label: desktopText(zh, done ? "Completed build" : "Building project"),
+      stage: "build",
+    };
+  }
+  if (/^(?:(?:npm|pnpm|yarn|bun|vp)\s+(?:run\s+)?)?check\b/i.test(normalized)) {
+    return {
+      label: desktopText(zh, done ? "Checked results" : "Checking results"),
+      stage: "verify",
+    };
+  }
+  if (/^(?:cat|head|tail|sed|ls)\b/i.test(normalized)) {
+    const target = shellReadTarget(core);
+    if (target && !/[\r\n]/.test(target)) {
+      return {
+        label: desktopText(zh, done ? "Read {value}" : "Reading {value}", fileDisplayName(target)),
+        stage: "read",
+      };
+    }
+    return { label: desktopText(zh, done ? "Read files" : "Reading files"), stage: "read" };
+  }
+  if (allowProgramFallback) {
+    const programLabel = safeCommandProgramLabel(core);
+    if (programLabel) {
+      return {
+        label: desktopText(zh, done ? "Ran {value}" : "Running {value}", programLabel),
+        stage: "run",
+      };
+    }
+  }
+  return null;
+}
+
+function readInputStrings(input: unknown, keys: readonly string[]): string[] {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return [];
+  const record = input as Record<string, unknown>;
+  const results: string[] = [];
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) {
+      results.push(value.trim());
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === "string" && item.trim()) results.push(item.trim());
+      }
+    }
+  }
+  return results;
+}
+
+function stripToolNamePrefix(rawName: string): string {
+  return rawName
+    .trim()
+    .replace(/^(?:default_api:|functions\.|tools\.)/i, "")
+    .replace(/^mcp__[^_]+(?:_[^_]+)*__/, "");
+}
+
+function describeDynamicTool(
+  work: WorkLogEntry,
+  zh: boolean,
+  done: boolean,
+): { readonly label: string; readonly stage: ProgressStageKind } | null {
+  const item = work.structuredPayload?.type === "dynamic_tool" ? work.structuredPayload : undefined;
+  const rawName = item?.toolName || work.toolTitle || "";
+  const shortName = stripToolNamePrefix(rawName);
+  const lower = shortName.toLowerCase();
+  const input = item?.input ?? workEntryToolDataRecord(work);
+  const filePaths = readInputStrings(input, [
+    "Path",
+    "file_path",
+    "filePath",
+    "path",
+    "target_file",
+    "TargetFile",
+    "AbsolutePath",
+    "paths",
+    "files",
+    "file_paths",
+  ]);
+  const commands = readInputStrings(input, ["CommandLine", "command", "cmd"]);
+
+  if (
+    /^(?:run_command|exec_command|bash|shell|terminal|execute_command)$/.test(lower) ||
+    commands.length > 0
+  ) {
+    if (commands[0]) {
+      const cmdDesc = describeShellCommand(commands[0], zh, done, true);
+      if (cmdDesc) return cmdDesc;
+    }
+    if (/^(?:run_command|exec_command|bash|shell|terminal|execute_command)$/.test(lower)) {
+      return { label: desktopText(zh, done ? "Ran command" : "Running command"), stage: "run" };
+    }
+  }
+  if (/^(?:read_file|view_file|view_file_outline|view_code_item|open_file|read)$/.test(lower)) {
+    const target = formatFileTarget(filePaths, zh);
+    return {
+      label: target
+        ? desktopText(zh, done ? "Read {value}" : "Reading {value}", target)
+        : desktopText(zh, done ? "Read files" : "Reading files"),
+      stage: "read",
+    };
+  }
+  if (
+    /^(?:edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|patch_file|apply_patch|str_replace|edit|write|create_file|delete_file)$/.test(
+      lower,
+    )
+  ) {
+    const target = formatFileTarget(filePaths, zh);
+    if (!target) {
+      return { label: desktopText(zh, done ? "Edited files" : "Editing files"), stage: "edit" };
+    }
+    if (lower.includes("create")) {
+      return {
+        label: desktopText(zh, done ? "Created {value}" : "Creating {value}", target),
+        stage: "edit",
+      };
+    }
+    if (lower.includes("delete")) {
+      return {
+        label: desktopText(zh, done ? "Deleted {value}" : "Deleting {value}", target),
+        stage: "edit",
+      };
+    }
+    return {
+      label: desktopText(zh, done ? "Edited {value}" : "Editing {value}", target),
+      stage: "edit",
+    };
+  }
+  if (
+    /^(?:grep|grep_search|ripgrep|find_by_name|glob|list_dir|find_files|search_code|code_search)$/.test(
+      lower,
+    )
+  ) {
+    return { label: desktopText(zh, done ? "Searched code" : "Searching code"), stage: "search" };
+  }
+  if (/^(?:search_web|web_search|web_fetch|fetch_url)$/.test(lower)) {
+    return { label: desktopText(zh, done ? "Searched the web" : "Searching"), stage: "search" };
+  }
+  if (/^(?:invoke_subagent|spawn_agent|subagent|agent|task|manage_subagents)$/.test(lower)) {
+    return {
+      label: desktopText(zh, done ? "Invoked subagent" : "Invoking subagent"),
+      stage: "run",
+    };
+  }
+  if (/^(?:browser_|preview_)/.test(lower)) {
+    return { label: desktopText(zh, done ? "Checked page" : "Checking page"), stage: "run" };
+  }
+
+  const presentation = resolveWorkEntryToolPresentation(work, undefined, m);
+  if (presentation && (!zh || hasChineseText(presentation.displayName))) {
+    return { label: presentation.displayName, stage: "run" };
+  }
+  if (!done && item) {
+    const title = dynamicToolTitle(item.toolName, item.input, item.title, m);
+    if (title && (!zh || hasChineseText(title))) {
+      return { label: title, stage: "run" };
+    }
+  }
+  if (shortName && /^[\w.-]{1,36}$/.test(shortName)) {
+    return {
+      label: desktopText(zh, done ? "Ran {value}" : "Running {value}", shortName),
+      stage: "run",
+    };
+  }
+  return null;
+}
+
+function classifyWorkActivity(
+  work: WorkLogEntry,
+  zh: boolean,
+  standard = false,
+): { readonly label: string; readonly stage: ProgressStageKind } {
+  const done = standard && work.toolLifecycleStatus === "completed";
+  const command = work.command?.trim().slice(0, 256) ?? "";
+  const action = toolGroupAction(work);
+  if (work.itemType === "dynamic_tool") {
+    const dynamicDesc = describeDynamicTool(work, zh, done);
+    if (dynamicDesc) return dynamicDesc;
+  }
+  if (action === "browser") {
+    return { label: desktopText(zh, done ? "Checked page" : "Checking page"), stage: "run" };
+  }
   if (action === "edit") {
     const item = work.structuredPayload;
     const change = item?.type === "file_change" ? item.changes?.[0] : undefined;
-    const file = standard && work.changedFiles?.length === 1 && work.changedFiles[0];
-    if (!file) return desktopText(zh, done ? "Edited files" : "Editing files");
-    const name = fileDisplayName(file);
-    if (change?.operation === "add" || change?.operation === "create")
-      return desktopText(zh, done ? "Created {value}" : "Creating {value}", name);
-    if (change?.operation === "delete")
-      return desktopText(zh, done ? "Deleted {value}" : "Deleting {value}", name);
-    return desktopText(zh, done ? "Edited {value}" : "Editing {value}", name);
+    const target = formatFileTarget(work.changedFiles ?? [], zh);
+    if (!target) {
+      return { label: desktopText(zh, done ? "Edited files" : "Editing files"), stage: "edit" };
+    }
+    if (
+      work.changedFiles?.length === 1 &&
+      (change?.operation === "add" || change?.operation === "create")
+    ) {
+      return {
+        label: desktopText(zh, done ? "Created {value}" : "Creating {value}", target),
+        stage: "edit",
+      };
+    }
+    if (work.changedFiles?.length === 1 && change?.operation === "delete") {
+      return {
+        label: desktopText(zh, done ? "Deleted {value}" : "Deleting {value}", target),
+        stage: "edit",
+      };
+    }
+    return {
+      label: desktopText(zh, done ? "Edited {value}" : "Editing {value}", target),
+      stage: "edit",
+    };
   }
-  if (action === "search") return desktopText(zh, done ? "Searched the web" : "Searching");
-  if (action === "code-search" || /^(?:rg|grep|find|fd|git grep)\b/.test(cmd))
-    return desktopText(zh, done ? "Searched code" : "Searching code");
-  if (/^git\s+(?:diff|status|show)\b/.test(cmd))
-    return desktopText(zh, done ? "Reviewed changes" : "Reviewing changes");
-  if (
-    /^(?:(?:npx|bunx)\s+)?(?:vitest|pytest|jest|go test|(?:npm|pnpm|yarn|bun|vp) (?:run )?test)\b/.test(
-      cmd,
-    )
-  )
-    return standard
-      ? desktopText(zh, done ? "Ran tests" : "Running tests")
-      : desktopText(zh, "Checking results");
-  if (/^(?:(?:npm|pnpm|yarn|bun|vp) (?:run )?)?(?:typecheck|tsc|lint|check)\b/.test(cmd))
-    return desktopText(zh, done ? "Checked results" : "Checking results");
-  if (standard && /^(?:go|npm|pnpm|yarn|bun|vp) (?:run )?build\b/.test(cmd))
-    return desktopText(zh, done ? "Ran build" : "Building project");
-  if (action === "read" || /^(?:cat|head|tail|sed|ls)\b/.test(cmd)) {
-    // 摘要只使用确认过的单个文件名，命令参数、完整路径和搜索内容留在详情中。
-    const paths = standard && !work.command ? workEntryReadRawPaths(work) : [];
-    const path =
-      standard && (work.command ? shellReadTarget(work.command) : paths.length === 1 && paths[0]);
-    if (path && !/[\r\n]/.test(path))
-      return desktopText(zh, done ? "Read {value}" : "Reading {value}", fileDisplayName(path));
-    return desktopText(zh, done ? "Read files" : "Reading files");
+  if (action === "search") {
+    return { label: desktopText(zh, done ? "Searched the web" : "Searching"), stage: "search" };
   }
-  if (standard && work.itemType === "command_execution")
-    return desktopText(zh, done ? "Ran command" : "Running command");
-  if (cmd && work.toolLifecycleStatus === "inProgress") return desktopText(zh, "Running command");
-  return desktopText(zh, standard ? (done ? "Used tool" : "Running tool") : "Working");
+  if (action === "code-search") {
+    return { label: desktopText(zh, done ? "Searched code" : "Searching code"), stage: "search" };
+  }
+  if (command) {
+    const cmdDesc = describeShellCommand(
+      command,
+      zh,
+      done,
+      standard || work.toolLifecycleStatus === "inProgress",
+    );
+    if (cmdDesc) return cmdDesc;
+  }
+  if (action === "read") {
+    const paths = !work.command ? workEntryReadRawPaths(work) : [];
+    const target = formatFileTarget(paths, zh);
+    if (target) {
+      return {
+        label: desktopText(zh, done ? "Read {value}" : "Reading {value}", target),
+        stage: "read",
+      };
+    }
+    return { label: desktopText(zh, done ? "Read files" : "Reading files"), stage: "read" };
+  }
+  if (standard && work.itemType === "command_execution") {
+    return { label: desktopText(zh, done ? "Ran command" : "Running command"), stage: "run" };
+  }
+  if (command && work.toolLifecycleStatus === "inProgress") {
+    return { label: desktopText(zh, "Running command"), stage: "run" };
+  }
+  return {
+    label: desktopText(zh, standard ? (done ? "Used tool" : "Running tool") : "Working"),
+    stage: "run",
+  };
+}
+
+function toolActivityDescription(work: WorkLogEntry, zh: boolean, standard = false) {
+  return classifyWorkActivity(work, zh, standard).label;
 }
 
 function completedTurnSummary(
@@ -1949,7 +2351,12 @@ function standardProgress(input: MessagesTimelineRowsInput, resolve: MessageReso
   let blocked = false;
   let tailStreamingReply = false;
   let stepCount = 0;
+  let readDoneCount = 0;
+  let editDoneCount = 0;
+  let verifyDoneCount = 0;
+  let latestVerifyOutcome: "passed" | "failed" | null = null;
   const runningTools: WorkLogEntry[] = [];
+  const rawStepsReversed: StandardProgressRecentStep[] = [];
   const succeeded = new Set<string>();
   const recovered = new Set<string>();
   for (let i = entries.length - 1; i > boundary; i--) {
@@ -1986,16 +2393,42 @@ function standardProgress(input: MessagesTimelineRowsInput, resolve: MessageReso
     }
     if (!isToolAttempt(work) || work.questionAnswer) continue;
     latest ??= work;
+    const classified = classifyWorkActivity(work, zh, true);
     if (workEntryDisplayIndicatesToolFailure(work)) {
       if (work.toolLifecycleStatus !== "declined" && work.command && succeeded.has(work.command)) {
         recovered.add(entry.id);
         continue;
       }
       stepCount++;
+      if ((classified.stage === "verify" || classified.stage === "build") && !latestVerifyOutcome) {
+        latestVerifyOutcome = "failed";
+      }
+      rawStepsReversed.push({
+        id: work.id,
+        stageLabel: stageLabelText(classified.stage, zh),
+        label: classified.label,
+        status: "failed",
+      });
       continue;
     }
     stepCount++;
     if (work.command && work.toolLifecycleStatus === "completed") succeeded.add(work.command);
+    if (work.toolLifecycleStatus === "completed") {
+      if (classified.stage === "read" || classified.stage === "search") {
+        readDoneCount++;
+      } else if (classified.stage === "edit") {
+        editDoneCount++;
+      } else if (classified.stage === "verify" || classified.stage === "build") {
+        verifyDoneCount++;
+        latestVerifyOutcome ??= "passed";
+      }
+    }
+    rawStepsReversed.push({
+      id: work.id,
+      stageLabel: stageLabelText(classified.stage, zh),
+      label: classified.label,
+      status: running ? "running" : "completed",
+    });
     if (running) {
       runningTools.push(work);
       if (!active || active.itemType === "reasoning") active = work;
@@ -2025,21 +2458,28 @@ function standardProgress(input: MessagesTimelineRowsInput, resolve: MessageReso
   const rawHeader = input.startingLabel ? undefined : stage?.trim();
   const header = rawHeader && (!zh || hasChineseText(rawHeader)) ? rawHeader : undefined;
   let status: string | undefined;
+  let currentStage: ProgressStageKind = "think";
   if (waiting) {
+    currentStage = "wait";
     if (input.awaitingUser === "input") status = desktopText(zh, "Waiting for your input");
     else if (!inlineApproval) status = desktopText(zh, "Waiting for approval");
   } else if (input.startingLabel) {
+    currentStage = "run";
     status =
       zh && !hasChineseText(input.startingLabel) ? desktopText(zh, "Working") : input.startingLabel;
   } else if (children && !active) {
+    currentStage = "wait";
     const subagentLabel = waitingOnSubagentsLabel(children, resolve);
     status =
       zh && !hasChineseText(subagentLabel)
         ? desktopText(zh, "Waiting on {value} subagents", children)
         : subagentLabel;
-  } else if (paused) status = desktopText(zh, "Waiting");
-  else if (active) {
+  } else if (paused) {
+    currentStage = "wait";
+    status = desktopText(zh, "Waiting");
+  } else if (active) {
     if (active.itemType === "reasoning") {
+      currentStage = "think";
       status =
         latestThought ??
         desktopText(
@@ -2052,18 +2492,25 @@ function standardProgress(input: MessagesTimelineRowsInput, resolve: MessageReso
         );
     } else if (runningTools.length > 1) {
       if (runningTools.every(isFileRead)) {
+        currentStage = "read";
         status = desktopText(zh, "Reading {value} files", runningTools.length);
       } else if (runningTools.every((tool) => toolGroupAction(tool) === "edit")) {
+        currentStage = "edit";
         status = desktopText(zh, "Editing {value} files", runningTools.length);
       } else {
+        currentStage = "run";
         status = desktopText(zh, "Running {value} actions", runningTools.length);
       }
     } else {
-      status = toolActivityDescription(active, zh, true);
+      const classifiedActive = classifyWorkActivity(active, zh, true);
+      currentStage = classifiedActive.stage;
+      status = classifiedActive.label;
     }
   } else if (answering) {
+    currentStage = "reply";
     status = desktopText(zh, "Streaming reply");
   } else if (!blocked) {
+    currentStage = "think";
     if (latestThought) {
       status = latestThought;
     } else if (latest) {
@@ -2074,6 +2521,7 @@ function standardProgress(input: MessagesTimelineRowsInput, resolve: MessageReso
     } else if (messageId || header) {
       status = desktopText(zh, "Thinking");
     } else {
+      currentStage = "wait";
       status = desktopText(zh, "Waiting for a response");
     }
   }
@@ -2098,6 +2546,62 @@ function standardProgress(input: MessagesTimelineRowsInput, resolve: MessageReso
         stepCount,
       }
     : {};
+
+  const milestoneParts: string[] = [];
+  if (readDoneCount > 0) {
+    milestoneParts.push(zh ? `已读 ${readDoneCount}` : `Read ${readDoneCount}`);
+  }
+  if (editDoneCount > 0) {
+    milestoneParts.push(zh ? `已改 ${editDoneCount}` : `Edited ${editDoneCount}`);
+  }
+  let milestoneTone: "muted" | "error" | undefined;
+  if (latestVerifyOutcome === "failed") {
+    milestoneParts.push(
+      zh
+        ? verifyDoneCount > 0
+          ? `验证 ${verifyDoneCount} · 失败`
+          : "验证失败"
+        : verifyDoneCount > 0
+          ? `Verified ${verifyDoneCount} · failed`
+          : "Verify failed",
+    );
+    milestoneTone = "error";
+  } else if (verifyDoneCount > 0) {
+    milestoneParts.push(zh ? `验证 ${verifyDoneCount} ✓` : `Verified ${verifyDoneCount} ✓`);
+  }
+  const milestoneLabel = milestoneParts.length > 0 ? milestoneParts.join(" · ") : undefined;
+
+  const dedupedSteps: StandardProgressRecentStep[] = [];
+  for (let i = rawStepsReversed.length - 1; i >= 0; i--) {
+    const step = rawStepsReversed[i]!;
+    const prev = dedupedSteps.at(-1);
+    if (
+      prev &&
+      prev.status !== "running" &&
+      step.status !== "running" &&
+      prev.stageLabel === step.stageLabel &&
+      prev.label === step.label &&
+      prev.status === step.status
+    ) {
+      dedupedSteps[dedupedSteps.length - 1] = step;
+      continue;
+    }
+    dedupedSteps.push(step);
+  }
+  const recentSteps = dedupedSteps.length > 0 ? dedupedSteps.slice(-5) : undefined;
+  const summaryMetaProps: Pick<
+    StandardProgressRow,
+    "milestoneLabel" | "milestoneTone" | "recentSteps" | "totalSteps"
+  > = {
+    ...(milestoneLabel ? { milestoneLabel, milestoneTone: milestoneTone ?? "muted" } : {}),
+    ...(recentSteps ? { recentSteps, totalSteps: stepCount } : {}),
+  };
+
+  const stepAnchor = active ?? latest;
+  const transitionKey = status
+    ? `${stepAnchor ? `${stepAnchor.id}:${stepAnchor.toolLifecycleStatus ?? "none"}` : answering ? "reply" : "idle"}:${status}`
+    : undefined;
+  const stageLabel = status ? stageLabelText(currentStage, zh) : undefined;
   const showTurnTimer = Boolean(action);
   return {
     timelineEntries,
@@ -2108,15 +2612,19 @@ function standardProgress(input: MessagesTimelineRowsInput, resolve: MessageReso
           expandable,
           ...(showTurnTimer ? { showTimer: true } : {}),
           ...metaProps,
+          ...summaryMetaProps,
         }
       : undefined,
     status: status
       ? {
           label: status,
           expandable: !heading && expandable,
+          ...(stageLabel ? { stageLabel } : {}),
+          ...(transitionKey ? { transitionKey } : {}),
           ...(action ? { active: action } : {}),
           ...(!heading && showTurnTimer ? { showTimer: true } : {}),
           ...(!heading ? metaProps : {}),
+          ...(!heading ? summaryMetaProps : {}),
         }
       : undefined,
   };
@@ -2186,6 +2694,44 @@ export function deriveTimelineLiveFollowBadge(
     ...(metaLabel ? { metaLabel } : {}),
     ...(metaTone ? { metaTone } : {}),
     active: true,
+  };
+}
+
+export function deriveLocalSummaryProgress(input: {
+  readonly timelineEntries: ReadonlyArray<TimelineEntry>;
+  readonly latestRun: TimelineLatestRun | null;
+  readonly runningRunId?: RunId | null;
+  readonly activeTurnStartedAt?: string | null;
+  readonly awaitingUser?: "approval" | "input" | null;
+  readonly startingLabel?: string | null;
+  readonly showStepCount?: boolean;
+  readonly canExpandFullDetails?: boolean;
+}): StandardProgressRow | undefined {
+  const result = standardProgress(
+    {
+      timelineEntries: input.timelineEntries,
+      latestRun: input.latestRun,
+      runningRunId: input.runningRunId ?? null,
+      activeTurnStartedAt: input.activeTurnStartedAt ?? null,
+      isWorking: true,
+      awaitingUser: input.awaitingUser ?? null,
+      startingLabel: input.startingLabel ?? null,
+      transcriptView: "standard",
+      localSummary: "collapsed",
+      toolCallVisibility: "showAll",
+      turnDiffSummaries: EMPTY_LIVE_FOLLOW_DIFFS,
+      supportsConversationRollback: false,
+      ...(input.showStepCount === undefined ? {} : { showStepCount: input.showStepCount }),
+    },
+    m,
+  );
+  const detail = result.status ?? result.heading;
+  if (!detail) return undefined;
+  const canExpandFullDetails = input.canExpandFullDetails !== false;
+  return {
+    ...detail,
+    expandable: canExpandFullDetails || Boolean(detail.recentSteps?.length),
+    canExpandFullDetails,
   };
 }
 

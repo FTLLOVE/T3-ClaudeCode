@@ -100,6 +100,7 @@ import {
   liveAnswerPreview,
   localActivityEntry,
   localActivityLabel,
+  deriveLocalSummaryProgress,
   type MessagesTimelineRow,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
@@ -1484,6 +1485,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
       current?.kind === "work" && current.entry.toolLifecycleStatus === "inProgress"
         ? current.entry
         : undefined,
+    liveSummaryProgress: showActivityLabel
+      ? deriveLocalSummaryProgress({
+          timelineEntries,
+          latestRun,
+          runningRunId,
+          activeTurnStartedAt,
+          awaitingUser,
+          startingLabel: isPreparingWorktree
+            ? gt("Setting up worktree…")
+            : isCompacting
+              ? gt("Compacting context")
+              : providerStartingLabel,
+          showStepCount: effectiveShowStepCount,
+          canExpandFullDetails: toolCallVisibility === "showAll",
+        })
+      : undefined,
     summaryExpanded,
     liveAnswerPreview: showActivityLabel
       ? localActivityLabel(timelineEntries, chineseUi, current, effectiveShowStepCount)

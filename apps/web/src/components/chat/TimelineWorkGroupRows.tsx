@@ -15,7 +15,7 @@ import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
-import { useIsZhLocale } from "../../localCustomI18n";
+import { desktopText, useIsZhLocale } from "../../localCustomI18n";
 import { T, useGT, useMessages } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -402,6 +402,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     backgroundWorktreeSetup,
     liveSummaryId,
     liveSummaryEntry,
+    liveSummaryProgress,
     summaryExpanded,
     liveAnswerPreview,
     providerStartingLabel,
@@ -410,10 +411,11 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   const ctx = use(TimelineRowCtx);
   const resolve = useMessages();
   const isZh = useIsZhLocale();
+  const [microDrawerKey, setMicroDrawerKey] = useState<string | null>(null);
   const compacting = row.compacting === true || isCompacting;
   if (liveSummaryId && !isPreparingWorktree && !compacting) {
     const waiting = awaitingUser || ctx.pendingApprovals.size > 0;
-    const progress = row.progress;
+    const progress = row.progress ?? liveSummaryProgress;
     const active = progress?.active ?? liveSummaryEntry;
     const rawFallbackStatus = waiting
       ? isZh
@@ -425,9 +427,35 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     const status =
       progress?.label ??
       (isZh && !/\p{Script=Han}/u.test(rawFallbackStatus) ? "正在处理" : rawFallbackStatus);
-    const Chevron = summaryExpanded ? ChevronDownIcon : ChevronRightIcon;
+    const recentSteps = LOCAL_CUSTOM_DESKTOP ? progress?.recentSteps : undefined;
+    const canExpandFullDetails = progress?.canExpandFullDetails !== false;
+    const canOpenMicroDrawer =
+      LOCAL_CUSTOM_DESKTOP && progress?.expandable !== false && Boolean(recentSteps?.length);
+    const microDrawerOpen =
+      !summaryExpanded && canOpenMicroDrawer && microDrawerKey === liveSummaryId;
+    const isRowExpanded = Boolean(summaryExpanded) || microDrawerOpen;
+    const Chevron = isRowExpanded ? ChevronDownIcon : ChevronRightIcon;
     const isAnimated = !waiting && (!progress || Boolean(active));
+    const stageLabel = LOCAL_CUSTOM_DESKTOP ? (progress?.stageLabel ?? null) : null;
+    const milestoneLabel = LOCAL_CUSTOM_DESKTOP ? (progress?.milestoneLabel ?? null) : null;
     const metaLabel = progress?.metaLabel ?? null;
+    const transitionKey = progress?.transitionKey ?? `${liveSummaryEntry?.id ?? "idle"}:${status}`;
+    const handleToggleSummary = () => {
+      if (summaryExpanded) {
+        setMicroDrawerKey(null);
+        ctx.onToggleWorkGroup(liveSummaryId, row.id);
+        return;
+      }
+      if (canOpenMicroDrawer) {
+        setMicroDrawerKey((prev) => (prev === liveSummaryId ? null : liveSummaryId));
+        return;
+      }
+      ctx.onToggleWorkGroup(liveSummaryId, row.id);
+    };
+    const handleExpandAllDetails = () => {
+      setMicroDrawerKey(null);
+      ctx.onToggleWorkGroup(liveSummaryId, row.id);
+    };
     const content = (
       <>
         {isAnimated ? (
@@ -441,9 +469,14 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
             size={18}
           />
         ) : null}
+        {stageLabel ? (
+          <span className="shrink-0 rounded bg-muted/70 px-1.5 py-0.5 text-2xs font-medium leading-none text-foreground/75">
+            {stageLabel}
+          </span>
+        ) : null}
         <Tooltip>
           <TooltipTrigger render={<span className="min-w-0 truncate text-left" dir="auto" />}>
-            <span key={status} className="t3-live-status-enter block truncate">
+            <span key={transitionKey} className="t3-live-status-enter block truncate">
               {isAnimated ? (
                 <span ref={observeVisibleAnimation} className="live-tool-shine">
                   {status}
@@ -455,10 +488,22 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
           </TooltipTrigger>
           <TooltipPopup>{status}</TooltipPopup>
         </Tooltip>
+        {milestoneLabel ? (
+          <span
+            className={cn(
+              "shrink-0 whitespace-nowrap text-xs tabular-nums",
+              progress?.milestoneTone === "error"
+                ? "text-destructive/80"
+                : "text-muted-foreground/75",
+            )}
+          >
+            · {milestoneLabel}
+          </span>
+        ) : null}
         {metaLabel ? (
           <span
             className={cn(
-              "shrink-0 text-xs tabular-nums",
+              "shrink-0 whitespace-nowrap text-xs tabular-nums",
               progress?.metaTone === "error" ? "text-destructive/80" : "text-muted-foreground/75",
             )}
           >
@@ -466,35 +511,90 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
           </span>
         ) : null}
         {row.createdAt ? (
-          <span className="shrink-0 tabular-nums">
+          <span className="shrink-0 whitespace-nowrap tabular-nums">
             · <WorkingTimer createdAt={row.createdAt} />
           </span>
         ) : null}
       </>
     );
     const rowClass =
-      "flex min-h-6 min-w-0 max-w-full items-center gap-1.5 px-1 text-sm leading-relaxed text-muted-foreground";
+      "flex min-h-6 min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap px-1 text-sm leading-relaxed text-muted-foreground";
     return (
-      <div className="flex min-w-0 items-center gap-2">
-        {progress?.expandable === false ? (
-          <div className={rowClass}>{content}</div>
-        ) : (
-          <button
-            type="button"
-            aria-expanded={summaryExpanded}
-            data-scroll-anchor-ignore
-            onClick={() => ctx.onToggleWorkGroup(liveSummaryId, row.id)}
-            className={cn(
-              rowClass,
-              "cursor-pointer rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-            )}
-          >
-            {content}
-            <Chevron aria-hidden className="size-3.5 shrink-0" />
-          </button>
-        )}
-        {backgroundWorktreeSetup && row.id === "working-indicator-row" ? (
-          <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
+          {progress?.expandable === false ? (
+            <div className={rowClass}>{content}</div>
+          ) : (
+            <button
+              type="button"
+              aria-expanded={isRowExpanded}
+              data-scroll-anchor-ignore
+              onClick={handleToggleSummary}
+              className={cn(
+                rowClass,
+                "cursor-pointer rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+              )}
+            >
+              {content}
+              <Chevron aria-hidden className="size-3.5 shrink-0" />
+            </button>
+          )}
+          {backgroundWorktreeSetup && row.id === "working-indicator-row" ? (
+            <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
+          ) : null}
+        </div>
+        {microDrawerOpen && recentSteps ? (
+          <div className="mt-1 ml-2.5 max-w-full border-l border-border/70 py-1 pl-3">
+            <ul className="space-y-1">
+              {recentSteps.map((step) => (
+                <li key={step.id} className="flex min-w-0 items-center gap-2 text-xs leading-5">
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "size-1.5 shrink-0 rounded-full",
+                      step.status === "failed"
+                        ? "bg-destructive"
+                        : step.status === "running"
+                          ? "bg-desktop-accent"
+                          : "bg-muted-foreground/45",
+                    )}
+                  />
+                  <span className="w-8 shrink-0 text-2xs text-muted-foreground/75">
+                    {step.stageLabel}
+                  </span>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span
+                          className={cn(
+                            "min-w-0 flex-1 truncate",
+                            step.status === "failed" ? "text-destructive/90" : "text-foreground/85",
+                          )}
+                        />
+                      }
+                    >
+                      {step.label}
+                    </TooltipTrigger>
+                    <TooltipPopup>{step.label}</TooltipPopup>
+                  </Tooltip>
+                </li>
+              ))}
+            </ul>
+            {canExpandFullDetails ? (
+              <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/40 pt-1">
+                <button
+                  type="button"
+                  data-scroll-anchor-ignore
+                  onClick={handleExpandAllDetails}
+                  className="cursor-pointer rounded px-0.5 text-2xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+                >
+                  {progress?.totalSteps && progress.totalSteps > 0
+                    ? desktopText(isZh, "Expand all details ({value} steps)", progress.totalSteps)
+                    : desktopText(isZh, "View raw activity")}
+                </button>
+              </div>
+            ) : null}
+          </div>
         ) : null}
       </div>
     );

@@ -31,6 +31,7 @@ import {
   advanceSmoothStreamLength,
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
+  deriveLocalSummaryProgress,
   deriveTimelineLiveFollowBadge,
   latestThoughtHeadline,
   timelineTurnFoldRunIdsByEntryId,
@@ -3430,7 +3431,8 @@ describe("v2 run and attempt history", () => {
     for (const [command, label] of [
       ["rg playwright src", "Searching code"],
       ["cat /repo/playwright.config.ts", "Reading playwright.config.ts"],
-      ["vp test run src/home.test.ts", "Running tests"],
+      ["vp test run src/home.test.ts", "Running test home.test.ts"],
+      ["vp test", "Running tests"],
       ["pnpm run build", "Building project"],
       ["echo 'pytest --token example'", "Running command"],
     ] as const) {
@@ -5934,5 +5936,296 @@ describe("advanceSmoothStreamLength", () => {
     // Index 2 is high surrogate of 😀; advancing 3 chars from 0 lands at index 3 (after high surrogate),
     // so it must step past the low surrogate to index 4.
     expect(advanceSmoothStreamLength(0, withEmoji.length, withEmoji)).toBe(4);
+  });
+});
+
+describe("standardProgress concrete activity, milestones, and recent steps", () => {
+  it("extracts concrete bilingual labels for dynamic tools, multi-file edits, and wrapped commands", () => {
+    const runId = RunId.make("run-concrete-1");
+    const at = (second: number) => `2026-12-25T06:00:${String(second).padStart(2, "0")}.000Z`;
+    const zhUser: TimelineEntry = {
+      id: "user-zh",
+      kind: "message",
+      createdAt: at(0),
+      message: {
+        id: MessageId.make("user-zh"),
+        role: "user",
+        text: "请排查并修复构建与测试问题",
+        createdAt: at(0),
+        updatedAt: at(0),
+        streaming: false,
+        runId,
+      },
+    };
+    const enUser: TimelineEntry = {
+      ...zhUser,
+      id: "user-en",
+      message: { ...zhUser.message, id: MessageId.make("user-en"), text: "Fix build and tests" },
+    };
+    const deriveProgress = (user: TimelineEntry, work: TimelineEntry) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: [user, work],
+        latestRun: { runId, status: "running", startedAt: at(0), completedAt: null },
+        runningRunId: runId,
+        isWorking: true,
+        localSummary: "collapsed",
+        transcriptView: "standard",
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }).find((row) => row.kind === "working")?.progress;
+
+    const makeDynamic = (
+      id: string,
+      toolName: string,
+      input: Record<string, unknown>,
+    ): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: at(2),
+      entry: {
+        id,
+        runId,
+        createdAt: at(2),
+        label: toolName,
+        tone: "tool",
+        itemType: "dynamic_tool",
+        toolLifecycleStatus: "inProgress",
+        structuredPayload: {
+          type: "dynamic_tool",
+          id: TurnItemId.make(id),
+          threadId: ThreadId.make("test"),
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "running",
+          title: toolName,
+          toolName,
+          input,
+          output: null,
+          startedAt: DateTime.makeUnsafe(at(2)),
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe(at(2)),
+        },
+      },
+    });
+
+    expect(
+      deriveProgress(
+        zhUser,
+        makeDynamic("d1", "default_api:read_file", { Path: "src/ChatView.tsx" }),
+      ),
+    ).toMatchObject({ stageLabel: "读取", label: "正在查看 ChatView.tsx" });
+    expect(
+      deriveProgress(zhUser, makeDynamic("d2", "edit_file", { file_path: "src/Sidebar.tsx" })),
+    ).toMatchObject({ stageLabel: "修改", label: "正在修改 Sidebar.tsx" });
+    expect(
+      deriveProgress(zhUser, makeDynamic("d3", "invoke_subagent", { Role: "Codebase Researcher" })),
+    ).toMatchObject({ stageLabel: "执行", label: "正在调用子代理" });
+    expect(
+      deriveProgress(zhUser, makeDynamic("d4", "mcp__cua-driver__manage_task", {})),
+    ).toMatchObject({ stageLabel: "执行", label: "正在执行 manage_task" });
+
+    const multiEdit: TimelineEntry = {
+      id: "multi-edit",
+      kind: "work",
+      createdAt: at(3),
+      entry: {
+        id: "multi-edit",
+        runId,
+        createdAt: at(3),
+        label: "Edit",
+        tone: "tool",
+        itemType: "file_change",
+        changedFiles: ["src/ChatView.tsx", "src/Sidebar.tsx", "src/index.css"],
+        toolLifecycleStatus: "inProgress",
+      },
+    };
+    expect(deriveProgress(zhUser, multiEdit)).toMatchObject({
+      stageLabel: "修改",
+      label: "正在修改 ChatView.tsx 等 3 个文件",
+    });
+    expect(deriveProgress(enUser, multiEdit)).toMatchObject({
+      stageLabel: "Edit",
+      label: "Editing ChatView.tsx +2 files",
+    });
+
+    const cmdCases = [
+      [
+        "cd /repo && VITE_T3_LOCAL_CUSTOM=1 pnpm --filter @t3tools/web run typecheck",
+        "验证",
+        "正在进行类型检查",
+      ],
+      ["pnpm -F @t3tools/web run lint", "验证", "正在检查代码规范"],
+      ["vp run knip", "验证", "正在检查无用导出"],
+      ["pnpm fmt:check", "验证", "正在检查代码格式"],
+      [
+        "cd /repo && vp test run apps/web/src/components/chat/MessagesTimeline.logic.test.ts",
+        "验证",
+        "正在运行测试 MessagesTimeline.logic.test.ts",
+      ],
+      ["sqlite3 /tmp/test.db 'select 1'", "执行", "正在执行 sqlite3"],
+    ] as const;
+
+    for (const [command, stageLabel, label] of cmdCases) {
+      const cmdEntry: TimelineEntry = {
+        id: `cmd-${label}`,
+        kind: "work",
+        createdAt: at(4),
+        entry: {
+          id: `cmd-${label}`,
+          runId,
+          createdAt: at(4),
+          label: "Command",
+          tone: "tool",
+          itemType: "command_execution",
+          command,
+          toolLifecycleStatus: "inProgress",
+        },
+      };
+      expect(deriveProgress(zhUser, cmdEntry)).toMatchObject({ stageLabel, label });
+    }
+  });
+
+  it("tracks distinct transition keys, cumulative milestones, and caps recent steps to 5", () => {
+    const runId = RunId.make("run-milestone-1");
+    const at = (second: number) => `2026-12-25T06:10:${String(second).padStart(2, "0")}.000Z`;
+    const zhUser: TimelineEntry = {
+      id: "user-m",
+      kind: "message",
+      createdAt: at(0),
+      message: {
+        id: MessageId.make("user-m"),
+        role: "user",
+        text: "帮我完成改造并验证",
+        createdAt: at(0),
+        updatedAt: at(0),
+        streaming: false,
+        runId,
+      },
+    };
+    const makeCmd = (
+      id: string,
+      second: number,
+      command: string,
+      status: "inProgress" | "completed" | "failed",
+    ): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: at(second),
+      entry: {
+        id,
+        runId,
+        createdAt: at(second),
+        label: command,
+        tone: "tool",
+        itemType: "command_execution",
+        command,
+        toolLifecycleStatus: status,
+      },
+    });
+    const makeEdit = (id: string, second: number, file: string): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: at(second),
+      entry: {
+        id,
+        runId,
+        createdAt: at(second),
+        label: "Edit",
+        tone: "tool",
+        itemType: "file_change",
+        changedFiles: [file],
+        toolLifecycleStatus: "completed",
+      },
+    });
+
+    const step1 = makeCmd("s1", 1, "cat src/a.ts", "completed");
+    const step2 = makeCmd("s2", 2, "rg foo src", "completed");
+    const step3 = makeEdit("s3", 3, "src/a.ts");
+    const step4 = makeCmd("s4", 4, "pnpm typecheck", "completed");
+    const step5 = makeCmd("s5", 5, "pnpm lint", "completed");
+    const step6 = makeCmd("s6", 6, "vp test run src/a.test.ts", "inProgress");
+
+    const progress = deriveMessagesTimelineRows({
+      timelineEntries: [zhUser, step1, step2, step3, step4, step5, step6],
+      latestRun: { runId, status: "running", startedAt: at(0), completedAt: null },
+      runningRunId: runId,
+      isWorking: true,
+      localSummary: "collapsed",
+      transcriptView: "standard",
+      showStepCount: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    }).find((row) => row.kind === "working")?.progress;
+
+    expect(progress).toMatchObject({
+      stageLabel: "验证",
+      label: "正在运行测试 a.test.ts",
+      milestoneLabel: "已读 2 · 已改 1 · 验证 2 ✓",
+      milestoneTone: "muted",
+      totalSteps: 6,
+    });
+    expect(progress?.metaLabel).toBeUndefined();
+    expect(progress?.recentSteps).toHaveLength(5);
+    expect(progress?.recentSteps?.map((step) => step.id)).toEqual(["s2", "s3", "s4", "s5", "s6"]);
+
+    const step6Next = makeCmd("s7", 7, "vp test run src/a.test.ts", "inProgress");
+    const nextProgress = deriveMessagesTimelineRows({
+      timelineEntries: [zhUser, step1, step2, step3, step4, step5, step6Next],
+      latestRun: { runId, status: "running", startedAt: at(0), completedAt: null },
+      runningRunId: runId,
+      isWorking: true,
+      localSummary: "collapsed",
+      transcriptView: "standard",
+      showStepCount: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    }).find((row) => row.kind === "working")?.progress;
+    expect(nextProgress?.transitionKey).not.toBe(progress?.transitionKey);
+
+    const failedVerify = makeCmd("s8", 8, "pnpm lint", "failed");
+    const failedProgress = deriveMessagesTimelineRows({
+      timelineEntries: [zhUser, step1, step3, step4, failedVerify, step6],
+      latestRun: { runId, status: "running", startedAt: at(0), completedAt: null },
+      runningRunId: runId,
+      isWorking: true,
+      localSummary: "collapsed",
+      transcriptView: "standard",
+      showStepCount: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    }).find((row) => row.kind === "working")?.progress;
+    expect(failedProgress).toMatchObject({
+      milestoneLabel: "已读 1 · 已改 1 · 验证 1 · 失败",
+      milestoneTone: "error",
+    });
+
+    const summaryProgress = deriveLocalSummaryProgress({
+      timelineEntries: [zhUser, step1, step3, step4, step6],
+      latestRun: { runId, status: "running", startedAt: at(0), completedAt: null },
+      runningRunId: runId,
+      canExpandFullDetails: true,
+    });
+    expect(summaryProgress).toMatchObject({
+      stageLabel: "验证",
+      label: "正在运行测试 a.test.ts",
+      milestoneLabel: "已读 1 · 已改 1 · 验证 1 ✓",
+      expandable: true,
+      canExpandFullDetails: true,
+    });
+    const zenProgress = deriveLocalSummaryProgress({
+      timelineEntries: [zhUser, step1, step6],
+      latestRun: { runId, status: "running", startedAt: at(0), completedAt: null },
+      runningRunId: runId,
+      canExpandFullDetails: false,
+    });
+    expect(zenProgress).toMatchObject({
+      expandable: true,
+      canExpandFullDetails: false,
+    });
   });
 });

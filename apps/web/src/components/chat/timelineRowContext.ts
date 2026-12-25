@@ -125,6 +125,7 @@ export interface TimelineRowActivityState {
   liveSummaryId?: string | null;
   activeTurnStartedAt?: string | null;
   liveSummaryEntry?: TimelineWorkEntry | undefined;
+  liveSummaryProgress?: Extract<TimelineRow, { kind: "working" }>["progress"];
   summaryExpanded?: boolean;
 }
 
