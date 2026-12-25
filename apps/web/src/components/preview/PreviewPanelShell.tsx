@@ -21,6 +21,7 @@ import { RightPanelResizeHandle } from "./RightPanelResizeHandle";
 export type PreviewPanelMode = "inline" | "sheet" | "sidebar" | "embedded";
 
 interface PreviewPanelShellProps {
+  compact?: boolean;
   workspaceArea?: boolean;
   workspaceFocusKey?: string;
   workspaceLabel?: string;
@@ -186,10 +187,13 @@ function PreviewPanelShellFrame(
             } as CSSProperties)
           : undefined
       }
+      data-compact-panel={props.compact || undefined}
       data-preview-panel-mode={props.mode}
       data-preview-panel-maximized={maximized ? "true" : "false"}
     >
-      {isInline && !maximized ? <RightPanelResizeHandle handlers={handlers} /> : null}
+      {isInline && !maximized && !props.compact ? (
+        <RightPanelResizeHandle handlers={handlers} />
+      ) : null}
       {/* Content stays pinned to the right edge, so closing uncovers the chat
           instead of sliding the tab bar under the title bar controls. */}
       <div
@@ -202,10 +206,11 @@ function PreviewPanelShellFrame(
         <div
           className={cn(
             "flex h-full min-h-0 min-w-0 flex-col",
+            props.compact && "w-full",
             collapsible && !maximized && "shrink-0",
           )}
           style={
-            collapsible && !maximized
+            collapsible && !maximized && !props.compact
               ? { width: `calc(var(${RESIZABLE_WIDTH_PROPERTY}) - 1px)` }
               : undefined
           }

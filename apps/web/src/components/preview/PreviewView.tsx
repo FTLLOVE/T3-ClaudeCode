@@ -239,11 +239,11 @@ export function PreviewView({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ResizeObserver on the server preview body sizes the viewport toolbar
   useEffect(() => {
     const element = serverBodyRef.current;
-    if (!element || !serverToolbarShown) return;
+    if (!visible || !element || !serverToolbarShown) return;
     return observeResize(element, ([entry]) =>
       setServerToolbarWidth(Math.max(1, Math.round(entry?.contentRect.width ?? 0))),
     );
-  }, [serverToolbarShown]);
+  }, [serverToolbarShown, visible]);
   const [serverControlledTabId, setServerControlledTabId] = useState<string | null>(null);
   const serverInputDisabled = isServerTab && serverControlledTabId !== runtimeTabId;
   const [serverStreamSettledTabId, setServerStreamSettledTabId] = useState<string | null>(null);

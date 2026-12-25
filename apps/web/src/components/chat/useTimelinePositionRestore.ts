@@ -1,5 +1,4 @@
 import type { LegendListRef } from "@legendapp/list/react";
-import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import type { RememberedTimelinePosition } from "./timelineScrollAnchoring";
 import type { TimelineViewport } from "./timelineViewport";
 
@@ -30,7 +29,8 @@ export function settleListScroll(
       if (Math.abs(element.scrollTop - offset) > 1) {
         stableFrames = 0;
         void list.scrollToOffset({ offset, animated: false }).then(() => {
-          if (!isCancelled() && Math.abs(element.scrollTop - offset) > 1) {
+          if (isCancelled()) return resolve();
+          if (Math.abs(element.scrollTop - offset) > 1) {
             element.scrollTo({ top: offset, behavior: "instant" });
           }
           requestAnimationFrame(reconcile);
@@ -85,8 +85,7 @@ export function startTimelinePositionRestore({
     return () => {};
   }
   let cancelled = false;
-  const rows = list.getState().data as ReadonlyArray<MessagesTimelineRow>;
-  const index = position ? rows.findIndex((row) => row.id === position.rowId) : -1;
+  const index = position?.atEnd === false ? (list.getState().indexByKey(position.rowId) ?? -1) : -1;
   // Reading history or finding: follow lets go before the restore claims the viewport.
   if (position?.atEnd === false || releaseForFind) viewport.navigate({ releasesFollow: true });
   const releaseScrollHold = viewport.holdProgrammaticScroll();

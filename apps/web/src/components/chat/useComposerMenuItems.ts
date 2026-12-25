@@ -1,3 +1,4 @@
+import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
 import { useGT, useMessages } from "gt-react";
 import {
   legacyThreadPullRequestKey,
@@ -76,6 +77,7 @@ export function useComposerMenuItems({
   sideChatDisabledReason,
   freshSessionAvailable,
   compactSlashCommandAvailable,
+  planLabel,
   selectedProvider,
   selectedProviderSkills,
   selectedProviderSlashCommands,
@@ -96,6 +98,7 @@ export function useComposerMenuItems({
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
+  readonly planLabel?: string | undefined;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
   readonly selectedProviderSlashCommands: ServerProvider["slashCommands"];
@@ -254,7 +257,19 @@ export function useComposerMenuItems({
       ];
     }
     if (composerTrigger.kind === "slash-command") {
+      const offerPlan = planLabel !== undefined && composerTrigger.rangeStart === 0;
       const builtInSlashCommandItems = [
+        ...(offerPlan
+          ? ([
+              {
+                id: "slash:plan",
+                type: "slash-command",
+                command: "plan",
+                label: "/plan",
+                description: planLabel,
+              },
+            ] as const)
+          : []),
         {
           id: "slash:model",
           type: "slash-command",
@@ -298,7 +313,10 @@ export function useComposerMenuItems({
       );
       const providerSlashCommandItems = getProviderSlashCommandsForSlashMenu(
         selectedProviderSlashCommands,
-        slashMenuSkills,
+        // Antigravity 也会把同名技能列为命令，保留 /swarm 原生调用和 /skill:swarm 两个入口。
+        LOCAL_CUSTOM_DESKTOP && selectedProvider === "antigravity"
+          ? slashMenuSkills.filter((skill) => skill.name.toLowerCase() !== "swarm")
+          : slashMenuSkills,
       ).map((command) => ({
         id: `provider-slash-command:${selectedProvider}:${command.name}`,
         type: "provider-slash-command" as const,
@@ -322,6 +340,7 @@ export function useComposerMenuItems({
       // T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
+          (!offerPlan || item.command.name !== "plan") &&
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
           (item.command.name !== "clear" || !freshSessionAvailable),
       );

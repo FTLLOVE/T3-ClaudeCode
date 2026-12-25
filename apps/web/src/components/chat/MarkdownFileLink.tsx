@@ -1,3 +1,6 @@
+import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
+import { useFileMetadata } from "../../hooks/useFileMetadata";
+import { useProjectFileQuery } from "../files/projectFilesQueryState";
 import { useNativeFileDrag } from "../../useNativeFileDrag";
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
@@ -11,6 +14,7 @@ import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useGT } from "gt-react";
 import { FolderIcon } from "lucide-react";
 
+import { isHtmlPreviewFile } from "../../browser/openFileInPreview";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { readLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
@@ -30,6 +34,7 @@ import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
 
 interface MarkdownFileLinkProps {
+  cwd?: string | undefined;
   environmentId: EnvironmentId | null;
   href: string;
   targetPath: string;
@@ -56,6 +61,7 @@ interface MarkdownFileLinkProps {
 const MARKDOWN_FILE_LINK_CLASS_NAME = "chat-markdown-file-link";
 
 export const MarkdownFileLink = memo(function MarkdownFileLink({
+  cwd,
   environmentId,
   href,
   targetPath,
@@ -261,7 +267,20 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
           ...(onOpenMedia ? ([{ id: "preview-media", label: gt("Preview media") }] as const) : []),
           ...(onOpen ? ([{ id: "open", label: openInEditorMenuLabel }] as const) : []),
           ...(onOpenInBrowser
-            ? ([{ id: "open-in-browser", label: gt("Open in integrated browser") }] as const)
+            ? ([
+                {
+                  id: "open-in-browser",
+                  label: LOCAL_CUSTOM_DESKTOP
+                    ? gt("Open in browser")
+                    : gt("Open in integrated browser"),
+                },
+              ] as const)
+            : []),
+          ...(LOCAL_CUSTOM_DESKTOP &&
+          threadRef !== undefined &&
+          Boolean(panelPath) &&
+          isHtmlPreviewFile(targetPath)
+            ? ([{ id: "preview-in-panel", label: gt("Preview file") }] as const)
             : []),
           ...(onReveal && revealLabel ? ([{ id: "reveal", label: revealLabel }] as const) : []),
           ...copyItems.map(({ id, label }) => ({ id, label })),
@@ -280,6 +299,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       }
       if (clicked === "open-in-browser") {
         handleOpenInBrowser();
+        return;
+      }
+      if (clicked === "preview-in-panel") {
+        handleOpenInFilePreview();
         return;
       }
       if (clicked === "reveal") {
@@ -325,11 +348,13 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     canOpenInPanel,
     canOpenMedia: onOpenMedia !== undefined,
   });
-  const useBrowserPrimaryAction = shouldUseMarkdownFileBrowserPrimaryAction({
-    canOpenInEditor,
-    canOpenInBrowser,
-    canOpenInPanel,
-  });
+  const useBrowserPrimaryAction =
+    (LOCAL_CUSTOM_DESKTOP && canOpenInBrowser && isHtmlPreviewFile(targetPath)) ||
+    shouldUseMarkdownFileBrowserPrimaryAction({
+      canOpenInEditor,
+      canOpenInBrowser,
+      canOpenInPanel,
+    });
   const chipKind = documentChipKindForFileName(iconPath) ?? "mention";
 
   return (
@@ -401,6 +426,22 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       />
       <TooltipPopup side="top" variant="code" className="pointer-events-auto">
         <WorkspaceEntryTooltip path={iconPath} label={targetPath} environmentId={environmentId} />
+        {LOCAL_CUSTOM_DESKTOP &&
+          environmentId &&
+          threadRef?.environmentId === environmentId &&
+          cwd &&
+          workspaceRelativePath &&
+          !/^(?:[\\/]|[A-Za-z]:)|(?:^|[\\/])\.{1,2}(?:[\\/]|$)/.test(workspaceRelativePath) &&
+          /\.(?:tsx?|jsx?|vue|svelte|py|rs|go|java|swift|kt|c|cpp|h|css|scss|md|html)$/i.test(
+            workspaceRelativePath,
+          ) && (
+            <FileExcerpt
+              environmentId={environmentId}
+              cwd={cwd}
+              path={workspaceRelativePath}
+              line={line}
+            />
+          )}
       </TooltipPopup>
     </Tooltip>
   );
@@ -411,6 +452,7 @@ function areMarkdownFileLinkPropsEqual(
   next: Readonly<MarkdownFileLinkProps>,
 ): boolean {
   return (
+    previous.cwd === next.cwd &&
     previous.href === next.href &&
     previous.targetPath === next.targetPath &&
     previous.iconPath === next.iconPath &&
@@ -460,6 +502,46 @@ function AppBundleIcon(props: { environmentId: EnvironmentId | null; path: strin
           onError={() => setFailedUrl(url)}
         />
       )}
+    </span>
+  );
+}
+
+// Only a mounted tooltip for a small workspace source file can start a preview read.
+function FileExcerpt({
+  environmentId,
+  cwd,
+  path,
+  line,
+}: {
+  environmentId: EnvironmentId;
+  cwd: string;
+  path: string;
+  line: number | undefined;
+}) {
+  const metadata = useFileMetadata(environmentId, path, cwd);
+  const enabled =
+    metadata?.kind === "file" && metadata.byteLength !== undefined && metadata.byteLength <= 65536;
+  const file = useProjectFileQuery(environmentId, cwd, path, enabled);
+  if (!enabled || file.error || !file.data?.contents || file.data.contents.includes("\0"))
+    return null;
+  const lines = file.data.contents.split(/\r?\n/);
+  const start = Math.max(0, Math.min(lines.length - 6, (line ?? 1) - 3));
+  return (
+    <span
+      dir="ltr"
+      className="mt-1 block max-w-[min(30rem,75vw)] border-t pt-1 text-left font-mono"
+    >
+      {lines.slice(start, start + 6).map((text, index) => (
+        <span
+          key={String(start + index + 1) + ":" + text.slice(0, 32)}
+          className={cn(
+            "block truncate whitespace-pre",
+            line === start + index + 1 ? "font-semibold" : "text-muted-foreground",
+          )}
+        >
+          {start + index + 1} {text.slice(0, 180)}
+        </span>
+      ))}
     </span>
   );
 }

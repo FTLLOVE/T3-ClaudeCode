@@ -32,12 +32,14 @@ const ENTRY_OVERHEAD_CHARS = 200;
 const entrySize = (key: string) => key.length + ENTRY_OVERHEAD_CHARS;
 
 function remember(key: string, element: ReactElement) {
-  // One huge message would otherwise evict everything else.
-  if (entrySize(key) > MAX_CACHED_CHARS / 4) return;
   rendered.set(key, element);
   cachedChars += entrySize(key);
+  trimRenderedMarkdown(MAX_CACHED_CHARS);
+}
+
+export function trimRenderedMarkdown(budget = MAX_CACHED_CHARS / 4) {
   for (const oldest of rendered.keys()) {
-    if (cachedChars <= MAX_CACHED_CHARS) break;
+    if (cachedChars <= budget) break;
     rendered.delete(oldest);
     cachedChars -= entrySize(oldest);
   }
@@ -82,15 +84,7 @@ export function createMarkdownRenderer({
     }
   };
 
-  const render = (text: string): ReactElement => {
-    const key = keyPrefix + text;
-    const cached = rendered.get(key);
-    if (cached !== undefined) {
-      // Refresh its place in the eviction order.
-      rendered.delete(key);
-      rendered.set(key, cached);
-      return cached;
-    }
+  const parse = (text: string): ReactElement => {
     const file = new VFile(text);
     const tree = processor.runSync(processor.parse(file), file) as Root;
     prepare(tree);
@@ -105,8 +99,25 @@ export function createMarkdownRenderer({
     });
   };
 
+  // Avoid hashing text too large to keep without displacing other messages.
+  const maxTextLength = MAX_CACHED_CHARS / 4 - keyPrefix.length - ENTRY_OVERHEAD_CHARS;
+  const render = (text: string): ReactElement => {
+    if (text.length > maxTextLength) return parse(text);
+    const key = keyPrefix + text;
+    const cached = rendered.get(key);
+    if (cached !== undefined) {
+      // Refresh its place in the eviction order.
+      rendered.delete(key);
+      rendered.set(key, cached);
+      return cached;
+    }
+    return parse(text);
+  };
+
   return Object.assign(render, {
+    parse,
     remember(text: string, element: ReactElement) {
+      if (text.length > maxTextLength) return;
       const key = keyPrefix + text;
       if (!rendered.has(key)) remember(key, element);
     },

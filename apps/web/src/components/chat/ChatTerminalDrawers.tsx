@@ -48,11 +48,10 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
       ),
     ),
   );
-  const serverThreadRefs = useThreadRefs();
-  const serverThreadKeys = serverThreadRefs.map(scopedThreadKey);
-  const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
-  const draftThreadKeys = Object.values(draftThreadsByThreadKey).map((draftThread) =>
-    scopedThreadKey(scopeThreadRef(draftThread.environmentId, draftThread.threadId)),
+  const hasOpenTerminals = openTerminalThreadKeys.length > 0;
+  const serverThreadRefs = useThreadRefs(hasOpenTerminals);
+  const draftThreadsByThreadKey = useComposerDraftStore((store) =>
+    hasOpenTerminals ? store.draftThreadsByThreadKey : null,
   );
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
@@ -65,7 +64,12 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
   );
   const [mountedTerminalThreadKeys, setMountedTerminalThreadKeys] = useState<string[]>([]);
   const existingOpenTerminalThreadKeys = (() => {
-    const existingThreadKeys = new Set<string>([...serverThreadKeys, ...draftThreadKeys]);
+    if (!draftThreadsByThreadKey) return openTerminalThreadKeys;
+    const existingThreadKeys = new Set<string>();
+    for (const ref of serverThreadRefs) existingThreadKeys.add(scopedThreadKey(ref));
+    for (const draft of Object.values(draftThreadsByThreadKey)) {
+      existingThreadKeys.add(scopedThreadKey(scopeThreadRef(draft.environmentId, draft.threadId)));
+    }
     return openTerminalThreadKeys.filter((nextThreadKey) => existingThreadKeys.has(nextThreadKey));
   })();
   const reconciledMountedTerminalThreadKeys = reconcileMountedTerminalThreadIds({

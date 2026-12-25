@@ -214,6 +214,7 @@ function ExpandedWorkGroupEntries({
     onToggleWorkEntry,
     onWorkEntryContentReady,
   } = use(TimelineRowCtx);
+  const { isWorking } = use(TimelineRowActivityCtx);
   const gt = useGT();
   const [initialScrollIndex] = useState(() =>
     resolveWorkGroupScrollIndex(entries, viewState.scrollPositions.get(anchorKey)),
@@ -221,7 +222,12 @@ function ExpandedWorkGroupEntries({
   const [restoringPosition, setRestoringPosition] = useState(initialScrollIndex !== undefined);
   const listRef = useRef<LegendListRef>(null);
   const [expandedContentHeight, setExpandedContentHeight] = useState(0);
-  const [fades, setFades] = useState({ top: false, bottom: false, viewportHeight: 0 });
+  const [fades, setFades] = useState({
+    top: false,
+    bottom: false,
+    nearBottom: true,
+    viewportHeight: 0,
+  });
   const [appendState, setAppendState] = useState({ entries, follow: false });
   // Capture the pre-change edge once per incoming array, before new layout
   // metrics arrive. Edge/viewport changes never turn a status update into a follow.
@@ -230,13 +236,15 @@ function ExpandedWorkGroupEntries({
       entries,
       follow:
         fades.viewportHeight > 0 &&
-        shouldFollowWorkGroupAppend(appendState.entries, entries, fades.bottom ? Infinity : 0),
+        shouldFollowWorkGroupAppend(appendState.entries, entries, fades.nearBottom ? 0 : Infinity),
     });
   }
 
   const viewedImages = useWorkGroupViewedImages(groupedEntries);
   const paths = LOCAL_CUSTOM_DESKTOP ? readGroupPaths(entries, workspaceRoot, true) : undefined;
   const groupView = {
+    // 虚拟列表会复用节点，末项按过滤后的记录判断。
+    lastEntryId: entries.at(-1)?.id,
     readDirectories: paths ? readDirectories(paths, workspaceRoot) : undefined,
     state: viewState,
     viewedImages,
@@ -251,12 +259,14 @@ function ExpandedWorkGroupEntries({
     const viewportHeight = element.clientHeight;
     const top = element.scrollTop > 1;
     const bottom = distanceFromEnd > 1;
+    const nearBottom = distanceFromEnd <= 24;
     setFades((previous) =>
       previous.top === top &&
       previous.bottom === bottom &&
+      previous.nearBottom === nearBottom &&
       previous.viewportHeight === viewportHeight
         ? previous
-        : { top, bottom, viewportHeight },
+        : { top, bottom, nearBottom, viewportHeight },
     );
   };
 
@@ -330,7 +340,11 @@ function ExpandedWorkGroupEntries({
           estimatedItemSize={compactWorkEntryHeight}
           drawDistance={240}
           recycleItems
-          {...(initialScrollIndex ? { initialScrollIndex } : {})}
+          {...(initialScrollIndex
+            ? { initialScrollIndex }
+            : LOCAL_CUSTOM_DESKTOP && isWorking && entries.length > 32
+              ? { initialScrollAtEnd: true }
+              : {})}
           maintainScrollAtEnd={
             appendState.follow ? { animated: false, on: { dataChange: true } } : false
           }
@@ -399,48 +413,87 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   const compacting = row.compacting === true || isCompacting;
   if (liveSummaryId && !isPreparingWorktree && !compacting) {
     const waiting = awaitingUser || ctx.pendingApprovals.size > 0;
-    const status = waiting
+    const progress = row.progress;
+    const active = progress?.active ?? liveSummaryEntry;
+    const rawFallbackStatus = waiting
       ? isZh
         ? "等待确认"
         : "Waiting for input"
       : providerStartingLabel !== null
         ? resolve(providerStartingLabel)
         : liveAnswerPreview || (isZh ? "正在处理" : "Working");
+    const status =
+      progress?.label ??
+      (isZh && !/\p{Script=Han}/u.test(rawFallbackStatus) ? "正在处理" : rawFallbackStatus);
     const Chevron = summaryExpanded ? ChevronDownIcon : ChevronRightIcon;
+    const isAnimated = !waiting && (!progress || Boolean(active));
+    const metaLabel = progress?.metaLabel ?? null;
+    const content = (
+      <>
+        {isAnimated ? (
+          <CornerDotsIndicator
+            state={
+              active && active !== "thinking"
+                ? activityDots(active, workEntryIconName(active))
+                : "think"
+            }
+            poolKey={`summary:${ctx.routeThreadKey}`}
+            size={18}
+          />
+        ) : null}
+        <Tooltip>
+          <TooltipTrigger render={<span className="min-w-0 truncate text-left" dir="auto" />}>
+            <span key={status} className="t3-live-status-enter block truncate">
+              {isAnimated ? (
+                <span ref={observeVisibleAnimation} className="live-tool-shine">
+                  {status}
+                </span>
+              ) : (
+                status
+              )}
+            </span>
+          </TooltipTrigger>
+          <TooltipPopup>{status}</TooltipPopup>
+        </Tooltip>
+        {metaLabel ? (
+          <span
+            className={cn(
+              "shrink-0 text-xs tabular-nums",
+              progress?.metaTone === "error" ? "text-destructive/80" : "text-muted-foreground/75",
+            )}
+          >
+            · {metaLabel}
+          </span>
+        ) : null}
+        {row.createdAt ? (
+          <span className="shrink-0 tabular-nums">
+            · <WorkingTimer createdAt={row.createdAt} />
+          </span>
+        ) : null}
+      </>
+    );
+    const rowClass =
+      "flex min-h-6 min-w-0 max-w-full items-center gap-1.5 px-1 text-sm leading-relaxed text-muted-foreground";
     return (
       <div className="flex min-w-0 items-center gap-2">
-        <button
-          type="button"
-          aria-expanded={summaryExpanded}
-          data-scroll-anchor-ignore
-          onClick={() => ctx.onToggleWorkGroup(liveSummaryId, row.id)}
-          className="flex min-h-6 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-sm leading-relaxed text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-        >
-          {!waiting ? (
-            <CornerDotsIndicator
-              state={
-                liveSummaryEntry
-                  ? activityDots(liveSummaryEntry, workEntryIconName(liveSummaryEntry))
-                  : "think"
-              }
-              poolKey={`summary:${ctx.routeThreadKey}`}
-              size={18}
-            />
-          ) : null}
-          <Tooltip>
-            <TooltipTrigger render={<span className="truncate text-left" />}>
-              {status}
-            </TooltipTrigger>
-            <TooltipPopup>{status}</TooltipPopup>
-          </Tooltip>
-          {row.createdAt ? (
-            <span className="shrink-0">
-              <WorkingTimer createdAt={row.createdAt} />
-            </span>
-          ) : null}
-          <Chevron aria-hidden className="size-3.5 shrink-0" />
-        </button>
-        {backgroundWorktreeSetup ? (
+        {progress?.expandable === false ? (
+          <div className={rowClass}>{content}</div>
+        ) : (
+          <button
+            type="button"
+            aria-expanded={summaryExpanded}
+            data-scroll-anchor-ignore
+            onClick={() => ctx.onToggleWorkGroup(liveSummaryId, row.id)}
+            className={cn(
+              rowClass,
+              "cursor-pointer rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+            )}
+          >
+            {content}
+            <Chevron aria-hidden className="size-3.5 shrink-0" />
+          </button>
+        )}
+        {backgroundWorktreeSetup && row.id === "working-indicator-row" ? (
           <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
         ) : null}
       </div>

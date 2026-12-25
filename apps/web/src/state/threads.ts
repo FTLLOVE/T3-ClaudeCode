@@ -93,9 +93,10 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
   const runningThreadIdsAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: ReadonlyArray<ThreadId> = [];
     return Atom.make((get) => {
-      const running = get(input.threadsAtom(environmentId)).flatMap((thread) =>
-        isRunning(thread.status) ? [thread.id] : [],
-      );
+      const running: ThreadId[] = [];
+      for (const thread of get(input.threadsAtom(environmentId))) {
+        if (isRunning(thread.status)) running.push(thread.id);
+      }
       if (arrayElementsEqual(previous, running)) return previous;
       previous = running;
       return running;

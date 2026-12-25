@@ -823,7 +823,11 @@ it("a shortcut conditioned on rightPanelOpen sees the thread's open right panel"
   const toggle = page.getByRole("button", { name: "Toggle right panel", exact: true });
   await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
   await toggle.click();
-  await page.getByRole("button", { name: /^Files/ }).click();
+  const panel = _app.container.querySelector<HTMLElement>("[data-right-panel-surface-content]")!;
+  await page
+    .elementLocator(panel)
+    .getByRole("button", { name: /^Files/ })
+    .click();
   await composer.click();
   await userEvent.keyboard("{Control>}t{/Control}");
   await expect.element(page.getByRole("menuitem", { name: /Files/ })).toBeVisible();

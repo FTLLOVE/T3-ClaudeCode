@@ -1,3 +1,5 @@
+import { useIsZhLocale } from "../localCustomI18n";
+import { Minimize2Icon, Maximize2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -117,6 +119,7 @@ import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 
 export interface RightPanelTabsProps {
+  allowCompact?: boolean;
   mode: PreviewPanelMode;
   maximized?: boolean;
   open?: boolean;
@@ -1125,7 +1128,27 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
-  const ownsDesktopTitleBar = isElectron && props.mode === "inline";
+  const zh = useIsZhLocale();
+  const [compactKey, setCompactKey] = useState<string | null>(null);
+  const compactTarget =
+    props.allowCompact &&
+    props.open &&
+    !props.maximized &&
+    (focusedSurface?.kind === "preview" ||
+      focusedSurface?.kind === "terminal" ||
+      focusedSurface?.kind === "thread")
+      ? JSON.stringify([props.widthStorageKey, focusedSurface.id])
+      : null;
+  const compact = compactKey !== null && compactKey === compactTarget;
+  if (compactKey !== null && !compact) setCompactKey(null);
+  const compactLabel = compact
+    ? zh
+      ? "还原面板"
+      : "Restore panel"
+    : zh
+      ? "缩为小窗"
+      : "Compact panel";
+  const ownsDesktopTitleBar = isElectron && props.mode === "inline" && !compact;
   const browserProfiles = useBrowserDefaults().profiles;
   const { resolvedTheme } = useTheme();
   const tabListRef = useRef<HTMLDivElement>(null);
@@ -1450,6 +1473,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
 
   return (
     <PreviewPanelShell
+      compact={compact}
       workspaceArea
       workspaceFocusKey={`panel:${props.environmentId}:${props.activeSurfaceId ?? "empty"}`}
       workspaceLabel={
@@ -1481,7 +1505,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       <div
         className={cn(
           "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
-          props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
+          props.mode === "inline" && !compact && !props.layoutControls ? "pr-28" : "pr-3",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
@@ -1669,6 +1693,19 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             </Tooltip>
           </div>
         ) : null}
+        {compactTarget && (
+          <div className="shrink-0 [-webkit-app-region:no-drag]">
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={compactLabel}
+              title={compactLabel}
+              onClick={() => setCompactKey(compact ? null : compactTarget)}
+            >
+              {compact ? <Maximize2Icon /> : <Minimize2Icon />}
+            </Button>
+          </div>
+        )}
         {props.layoutControls}
         {ownsDesktopTitleBar && !props.layoutControls ? (
           <span aria-hidden className="hidden w-24 shrink-0 wco:block" />

@@ -82,14 +82,15 @@ const LOCAL_STORAGE_CHANGE_EVENT = "t3code:local_storage_change";
 
 interface LocalStorageChangeDetail {
   key: string;
+  keys?: ReadonlySet<string>;
 }
 
-function dispatchLocalStorageChange(key: string) {
+function dispatchLocalStorageChange(key: string, keys?: ReadonlySet<string>) {
   if (typeof window === "undefined") return;
   try {
     window.dispatchEvent(
       new CustomEvent<LocalStorageChangeDetail>(LOCAL_STORAGE_CHANGE_EVENT, {
-        detail: { key },
+        detail: keys ? { key, keys } : { key },
       }),
     );
   } catch (cause) {
@@ -143,7 +144,14 @@ export function subscribeLocalStorageKey(
     }
   };
   const handleLocalChange = (event: CustomEvent<LocalStorageChangeDetail>) => {
-    if (matches(event.detail.key)) {
+    const keys = event.detail.keys;
+    if (
+      keys
+        ? typeof key === "string"
+          ? keys.has(key)
+          : [...keys].some(key)
+        : matches(event.detail.key)
+    ) {
       onChange();
     }
   };
@@ -154,6 +162,25 @@ export function subscribeLocalStorageKey(
     window.removeEventListener("storage", handleStorageChange);
     window.removeEventListener(LOCAL_STORAGE_CHANGE_EVENT, handleLocalChange as EventListener);
   };
+}
+
+/** Keep per-key storage compatible, but notify this window once after all successful writes. */
+export function writeLocalStorageBatch<T, E>(
+  values: ReadonlyMap<string, T>,
+  schema: Schema.Codec<T, E>,
+) {
+  const changed = new Set<string>();
+  try {
+    for (const [key, value] of values) {
+      setLocalStorageItem(key, value, schema);
+      changed.add(key);
+    }
+  } catch (error) {
+    console.error("[LOCALSTORAGE] Could not update stored values.", error);
+  } finally {
+    const first = changed.values().next().value;
+    if (first !== undefined) dispatchLocalStorageChange(first, changed);
+  }
 }
 
 export function writeLocalStorageValue<T, E>(

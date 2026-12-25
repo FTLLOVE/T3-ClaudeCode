@@ -3,8 +3,9 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { ChevronDownIcon, FolderIcon, FolderOpenIcon, SquarePenIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo, useMemo, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
+import { memo, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
 
+import { ProjectChanges } from "./ProjectChanges";
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
@@ -14,7 +15,7 @@ import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
-  localSidebarCompletionKey,
+  hasPendingCompletion,
   readSidebarCompletionAcknowledgment,
   subscribeSidebarCompletionAcknowledgments,
 } from "./sidebarLocalCompletion";
@@ -73,30 +74,26 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const rowId = sidebarFolderRowId(group.projectKey);
   const FolderStateIcon = collapsed ? FolderIcon : FolderOpenIcon;
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const hiddenStatuses = useMemo(
-    () =>
-      hiddenThreads.map((thread) => {
-        const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-        return {
-          ...thread,
-          threadKey,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[threadKey],
-          ),
-        };
-      }),
-    [hiddenThreads, localLastVisitedAtById],
-  );
+  const hiddenStatuses = hiddenThreads.map((thread) => {
+    const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    return {
+      ...thread,
+      threadKey,
+      lastVisitedAt: resolveThreadLastVisitedAt(
+        thread.lastVisitedAt,
+        localLastVisitedAtById[threadKey],
+      ),
+    };
+  });
   const getDot = () =>
     showActivity
       ? resolveSidebarFolderDot(
           hiddenStatuses,
           LOCAL_CUSTOM_DESKTOP
             ? (thread) => {
-                const key = localSidebarCompletionKey(thread.latestRun);
-                return (
-                  key !== null && key !== readSidebarCompletionAcknowledgment(thread.threadKey)
+                return hasPendingCompletion(
+                  thread,
+                  readSidebarCompletionAcknowledgment(thread.threadKey),
                 );
               }
             : undefined,
@@ -116,6 +113,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       data-testid="sidebar-project-folder"
       className={cn(
         "group/project-folder relative list-none",
+        LOCAL_CUSTOM_DESKTOP && "flex items-center",
         !compact && !LOCAL_CUSTOM_DESKTOP && "mt-2 first:mt-0",
         grouped && !compact && "sticky top-0 z-[1] bg-sidebar",
       )}
@@ -141,7 +139,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         className={cn(
           "group/project-row flex w-full items-center rounded-(--control-radius) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           LOCAL_CUSTOM_DESKTOP
-            ? "local-sidebar-row local-sidebar-project"
+            ? "local-sidebar-row local-sidebar-project min-w-0 flex-1"
             : "gap-1.5 px-(--sidebar-row-content-inset)",
           props.reorderable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
           !LOCAL_CUSTOM_DESKTOP && (compact ? "h-7 pe-8" : "h-8 pe-8"),
@@ -196,7 +194,6 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
               />
             ) : null}
             {groupedCount !== undefined ? <SidebarGroupCount count={groupedCount} /> : null}
-            <span aria-hidden className="local-sidebar-project-action-spacer" />
           </>
         ) : (
           <>
@@ -209,7 +206,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             ) : !grouped && dot ? (
               <span
                 data-sidebar-project-status={localStatusDot ? dot : undefined}
-                className={cn("size-1.5 shrink-0 [border-radius:50%]", FOLDER_DOT_CLASS_NAME[dot])}
+                className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}
               >
                 <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
               </span>
@@ -217,6 +214,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           </>
         )}
       </button>
+      {LOCAL_CUSTOM_DESKTOP ? (
+        <>
+          <ProjectChanges key={group.workspaceRoot} group={group} />
+          <span aria-hidden className="local-sidebar-project-action-spacer" />
+        </>
+      ) : null}
       <span
         className={cn(
           "absolute inset-y-0 end-1 flex items-center opacity-0 transition-opacity duration-120 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100",
@@ -230,7 +233,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
                 data-sidebar-action-for={rowId}
                 size="icon-xs"
                 variant="ghost-muted"
-                className={LOCAL_CUSTOM_DESKTOP ? "local-sidebar-project-action" : undefined}
+                data-local-sidebar-project-action={LOCAL_CUSTOM_DESKTOP ? "" : undefined}
                 aria-label={gt("New thread in {project}", { project: group.displayName })}
                 onClick={() => props.onNewThread(group)}
               />

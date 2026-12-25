@@ -9,21 +9,22 @@ import type {
 import { remainingPercent } from "@t3tools/shared/usageLimits";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { GaugeIcon, RefreshCwIcon, ScrollTextIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { create } from "zustand";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
+import { subscribeVisibleInterval } from "../../lib/documentActivity";
 import { cn } from "../../lib/utils";
 import { isZhLocale, localizeQuotaWindowLabel, useIsZhLocale } from "../../localCustomI18n";
 import { useThreadProjection } from "../../state/entities";
-import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { useEnvironmentPresentation } from "../../state/presentation";
+import { useLocalQuotaRefresh } from "./useLocalQuotaRefresh";
 import { formatChatTimestampTooltip } from "../../timestampFormat";
 import { MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { useLocalCcSwitchLogsDialogStore } from "../usage/LocalCcSwitchLogsDialog";
+import { useLocalCcSwitchLogsDialogStore } from "../usage/localCcSwitchLogsDialogStore";
 import { LocalActiveContextPopover } from "./LocalActiveContextPopover";
 import { resolveLocalComposerQuotaGroups } from "./localComposerQuotaGroups";
 import {
@@ -40,8 +41,6 @@ import {
 } from "./LocalCcSwitchStatsView";
 import { useLocalCcSwitchMetrics } from "./useLocalCcSwitchMetrics";
 
-const QUOTA_RESET_REFRESH_COOLDOWN_MS = 60_000;
-const POST_TURN_QUOTA_REFRESH_COOLDOWN_MS = 45_000;
 const LIVE_SPEED_TICK_MS = 500;
 const COMPOSER_FOOTER_VISIBILITY_STORAGE_KEY = "t3:local-custom:composer-footer-items:v1";
 const COMPOSER_FOOTER_COMPACT_STORAGE_KEY = "t3:local-custom:composer-footer-compact:v1";
@@ -226,10 +225,9 @@ function useLiveComposerTurnSpeed(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tick elapsed time only while the current turn is running
   useEffect(() => {
     if (!isRunning || !threadRef) return;
-    const timer = window.setInterval(() => {
+    return subscribeVisibleInterval(() => {
       setNowMs(Date.now());
     }, LIVE_SPEED_TICK_MS);
-    return () => window.clearInterval(timer);
   }, [isRunning, threadRef]);
 
   if (!isRunning || !projection) return fallbackSpeed;
@@ -256,6 +254,7 @@ export function LocalComposerUsage({
   selectedProvider,
   model,
   executionModeLabel,
+  footerMenuOpen = false,
   draftAttachmentCount = 0,
   draftChars = 0,
   onCompact = null,
@@ -270,6 +269,7 @@ export function LocalComposerUsage({
   readonly selectedProvider: ServerProvider | null;
   readonly model: string;
   readonly executionModeLabel?: string | undefined;
+  readonly footerMenuOpen?: boolean;
   readonly draftAttachmentCount?: number | undefined;
   readonly draftChars?: number | undefined;
   readonly onCompact?: (() => void) | null;
@@ -279,18 +279,30 @@ export function LocalComposerUsage({
   const isZh = isZhLocale(locale);
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders);
-  const lastAutoRefreshAtRef = useRef<number>(0);
-  const wasRunningForQuotaRef = useRef<boolean>(isRunning);
+  const { presentation } = useEnvironmentPresentation(environmentId ?? null);
+  const refreshQuota = useLocalQuotaRefresh(
+    presentation?.connection.phase === "connected" ? (environmentId ?? null) : null,
+    providers,
+    selectedProvider,
+    isRunning,
+  );
   const compactMode = useLocalComposerFooterVisibilityStore((state) => state.compactMode);
   const footerVisibility = useLocalComposerFooterVisibilityStore((state) => state.visibility);
   const [isRefreshingQuota, setIsRefreshingQuota] = useState(false);
   const [openQuotaTooltipKey, setOpenQuotaTooltipKey] = useState<string | null>(null);
-  const ccSwitchMetrics = useLocalCcSwitchMetrics({
+  const { snapshot: ccSwitchMetrics, refresh: refreshMetrics } = useLocalCcSwitchMetrics({
     selectedProvider,
     model,
     isRunning,
   });
+  const refreshOnOpen = useEffectEvent(() => {
+    void refreshQuota("open");
+    void refreshMetrics();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The status menu lives outside the footer popover.
+  useEffect(() => {
+    if (footerMenuOpen) refreshOnOpen();
+  }, [footerMenuOpen]);
   const hasCcSwitchLatest = Boolean(ccSwitchMetrics?.available && ccSwitchMetrics.latest);
   // Skip the 500ms local turn-speed timer whenever CC Switch provides real per-request metrics.
   const effectiveSpeed = useLiveComposerTurnSpeed(
@@ -306,65 +318,14 @@ export function LocalComposerUsage({
     return footerVisibility.gpt || footerVisibility.gemini;
   });
 
-  // Auto-refresh providers when the earliest visible quota reset timestamp elapses (with 60s cooldown).
-  const earliestResetAtMs = (() => {
-    let earliest: number | null = null;
-    for (const group of visibleGroups) {
-      for (const window of group.windows) {
-        if (!window.resetsAt) continue;
-        const parsed = Date.parse(window.resetsAt);
-        if (!Number.isFinite(parsed)) continue;
-        if (earliest === null || parsed < earliest) earliest = parsed;
-      }
-    }
-    return earliest;
-  })();
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedule provider refresh at the next quota reset
-  useEffect(() => {
-    if (!environmentId || earliestResetAtMs === null) return;
-    const triggerRefresh = () => {
-      const now = Date.now();
-      if (now - lastAutoRefreshAtRef.current < QUOTA_RESET_REFRESH_COOLDOWN_MS) return;
-      lastAutoRefreshAtRef.current = now;
-      void refreshProviders({ environmentId, input: { refreshModels: false } });
-    };
-    const delayMs = earliestResetAtMs + 3_000 - Date.now();
-    if (delayMs <= 0) {
-      triggerRefresh();
-      return;
-    }
-    if (delayMs > 24 * 60 * 60 * 1000) return;
-    const timer = window.setTimeout(triggerRefresh, delayMs);
-    return () => window.clearTimeout(timer);
-  }, [earliestResetAtMs, environmentId, refreshProviders]);
-
-  // Refresh provider quotas right after a turn completes (cooldown-throttled so idle & rapid turns stay cheap).
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh provider quotas after a turn finishes
-  useEffect(() => {
-    const justFinished = wasRunningForQuotaRef.current && !isRunning;
-    wasRunningForQuotaRef.current = isRunning;
-    if (!justFinished || !environmentId) return;
-    const now = Date.now();
-    if (now - lastAutoRefreshAtRef.current < POST_TURN_QUOTA_REFRESH_COOLDOWN_MS) return;
-    const timer = window.setTimeout(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      const fireAt = Date.now();
-      if (fireAt - lastAutoRefreshAtRef.current < POST_TURN_QUOTA_REFRESH_COOLDOWN_MS) return;
-      lastAutoRefreshAtRef.current = fireAt;
-      void refreshProviders({ environmentId, input: { refreshModels: false } });
-    }, 1_200);
-    return () => window.clearTimeout(timer);
-  }, [environmentId, isRunning, refreshProviders]);
-
   const handleManualQuotaRefresh = async () => {
     if (!environmentId || isRefreshingQuota) return;
-    lastAutoRefreshAtRef.current = Date.now();
     setIsRefreshingQuota(true);
     try {
-      await refreshProviders({ environmentId, input: { refreshModels: false } });
-    } catch {
-      // Ignore refresh errors in tooltip quick action; state stays intact.
+      await Promise.all([refreshQuota("manual"), refreshMetrics()]);
+    } catch (error) {
+      setIsRefreshingQuota(false);
+      throw error;
     }
     setIsRefreshingQuota(false);
   };
@@ -433,7 +394,6 @@ export function LocalComposerUsage({
           cwd={cwd}
           threadRef={threadRef}
           selectedProvider={selectedProvider}
-          model={model}
           {...(executionModeLabel ? { executionModeLabel } : {})}
           draftAttachmentCount={draftAttachmentCount}
           draftChars={draftChars}
@@ -441,7 +401,13 @@ export function LocalComposerUsage({
         />
       ) : null}
       {compactMode && hasCompactSecondaryMetrics ? (
-        <Popover>
+        <Popover
+          onOpenChange={(open) => {
+            if (!open) return;
+            void refreshQuota("open");
+            void refreshMetrics();
+          }}
+        >
           <PopoverTrigger
             render={
               <button
@@ -727,6 +693,7 @@ export function LocalComposerUsage({
                       if (!nextOpen && eventDetails?.reason === "trigger-press") {
                         return;
                       }
+                      if (nextOpen) void refreshQuota("open");
                       setOpenQuotaTooltipKey(nextOpen ? tooltipKey : null);
                     }}
                   >

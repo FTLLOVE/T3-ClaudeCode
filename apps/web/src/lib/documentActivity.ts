@@ -67,3 +67,22 @@ export function subscribeDocumentReturn(listener: () => void): () => void {
     document.removeEventListener("visibilitychange", handleVisibilityChange);
   };
 }
+
+/** Stop timer wakeups while hidden and refresh once on return. */
+export function subscribeVisibleInterval(callback: () => void, intervalMs: number) {
+  let timer: number | undefined;
+  const sync = () => {
+    window.clearInterval(timer);
+    timer = document.hidden ? undefined : window.setInterval(callback, intervalMs);
+  };
+  const onVisibility = () => {
+    sync();
+    if (!document.hidden) callback();
+  };
+  sync();
+  document.addEventListener("visibilitychange", onVisibility);
+  return () => {
+    window.clearInterval(timer);
+    document.removeEventListener("visibilitychange", onVisibility);
+  };
+}

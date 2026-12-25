@@ -6,11 +6,16 @@ type Thread = Pick<
   "environmentId" | "id" | "lineage" | "forkedFrom" | "delegatedFrom" | "updatedAt"
 >;
 
+export const isSidebarAgent = (thread: Pick<Thread, "lineage" | "delegatedFrom">) =>
+  !thread.lineage.sideChat &&
+  (thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null);
+
 export const localSidebarThreadKey = (thread: Pick<Thread, "environmentId" | "id">) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
 export function buildLocalSidebarHierarchy<T extends Thread>(threads: readonly T[]) {
-  const byKey = new Map(threads.map((thread) => [localSidebarThreadKey(thread), thread]));
+  const byKey = new Map<string, T>();
+  for (const thread of threads) byKey.set(localSidebarThreadKey(thread), thread);
   const parentCandidates = new Map<string, string>();
   for (const [key, thread] of byKey) {
     const parentId =
@@ -29,6 +34,7 @@ export function buildLocalSidebarHierarchy<T extends Thread>(threads: readonly T
   const parentByKey = new Map<string, string>();
   const checked = new Set<string>();
   for (const key of parentCandidates.keys()) {
+    if (checked.has(key)) continue;
     const path = new Set<string>();
     let ancestor: string | undefined = key;
     while (ancestor !== undefined && !checked.has(ancestor) && !path.has(ancestor)) {
@@ -65,28 +71,19 @@ export function buildLocalSidebarHierarchy<T extends Thread>(threads: readonly T
     return ancestors;
   };
 
-  const descendantsOf = (key: string) => {
-    const descendants = [...(childrenByKey.get(key) ?? [])];
+  const descendantsOf = (key: string, agentsOnly = false) => {
+    const descendants: T[] = [];
+    const append = (parent: string) => {
+      for (const child of childrenByKey.get(parent) ?? []) {
+        if (!agentsOnly || isSidebarAgent(child)) descendants.push(child);
+      }
+    };
+    append(key);
     for (const child of descendants) {
-      const children = childrenByKey.get(localSidebarThreadKey(child));
-      if (children) for (const entry of children) descendants.push(entry);
+      append(localSidebarThreadKey(child));
     }
     return descendants;
   };
-
-  const activityByKey = new Map<string, string>();
-  for (const { thread } of flattenLocalSidebarHierarchy(
-    roots,
-    childrenByKey,
-    () => true,
-  ).reverse()) {
-    const key = localSidebarThreadKey(thread);
-    const activity = activityByKey.get(key) ?? thread.updatedAt;
-    const parent = parentByKey.get(key);
-    if (parent === undefined) continue;
-    const parentActivity = activityByKey.get(parent) ?? byKey.get(parent)!.updatedAt;
-    if (activity > parentActivity) activityByKey.set(parent, activity);
-  }
 
   return {
     roots,
@@ -95,8 +92,14 @@ export function buildLocalSidebarHierarchy<T extends Thread>(threads: readonly T
     parentByKey,
     ancestorsOf,
     descendantsOf,
-    activityFor: (thread: T) =>
-      activityByKey.get(localSidebarThreadKey(thread)) ?? thread.updatedAt,
+    agentsOf: (key: string) => descendantsOf(key, true),
+    activityFor(thread: T) {
+      let latest = thread.updatedAt;
+      for (const child of descendantsOf(localSidebarThreadKey(thread))) {
+        if (child.updatedAt > latest) latest = child.updatedAt;
+      }
+      return latest;
+    },
   };
 }
 

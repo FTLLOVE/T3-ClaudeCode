@@ -182,7 +182,8 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     request:
       | Extract<RightPanelSurface, { kind: "pull-request" | "pull-requests" }>
-      | { kind: "diff"; turnId: RunId },
+      | { kind: "diff"; turnId: RunId }
+      | { kind: "file"; relativePath: string },
     expectedUserActionRevision: number,
     activateExisting?: boolean,
   ) => boolean;
@@ -784,14 +785,17 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
       : {};
   if (!LOCAL_CUSTOM_DESKTOP) return { byThreadKey, threadPanelVisibilityByThreadKey };
   const threadDetailsPinned =
-    "threadDetailsPinned" in persistedState && typeof persistedState.threadDetailsPinned === "boolean"
+    "threadDetailsPinned" in persistedState &&
+    typeof persistedState.threadDetailsPinned === "boolean"
       ? persistedState.threadDetailsPinned
       : Object.values(threadPanelVisibilityByThreadKey).some((visibility) => visibility.pinned);
   return {
     byThreadKey,
     threadDetailsPinned,
     threadPanelVisibilityByThreadKey: Object.fromEntries(
-      Object.entries(threadPanelVisibilityByThreadKey).filter(([, visibility]) => !visibility.pinned),
+      Object.entries(threadPanelVisibilityByThreadKey).filter(
+        ([, visibility]) => !visibility.pinned,
+      ),
     ),
   };
 }
@@ -843,6 +847,33 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               ...(opened ? upsertSurface(thread, singletonSurface("diff")) : thread),
               proactiveDiffTurnId: request.turnId,
             }));
+          }
+          if (request.kind === "file") {
+            if (
+              (state.userActionRevisionByThreadKey[threadKey] ?? 0) !== expectedUserActionRevision
+            ) {
+              return state;
+            }
+            const relativePath = /^[A-Za-z]:\/+$/.test(request.relativePath)
+              ? request.relativePath
+              : request.relativePath.replace(/\/+$/, "") || request.relativePath;
+            const surfaceId = `file:${relativePath}` as const;
+            const current = selectThreadRightPanelState(state.byThreadKey, ref);
+            const existing = current.surfaces.find(
+              (entry): entry is Extract<RightPanelSurface, { kind: "file" }> =>
+                entry.id === surfaceId && entry.kind === "file",
+            );
+            if (!activateExisting && existing) {
+              return state;
+            }
+            opened = true;
+            const surface = fileSurface(relativePath, null, (existing?.revealRequestId ?? 0) + 1);
+            return automaticUpdate(state, threadKey, (thread) => {
+              const withoutStandaloneExplorer = thread.surfaces.filter(
+                (entry) => entry.kind !== "files",
+              );
+              return upsertSurface({ ...thread, surfaces: withoutStandaloneExplorer }, surface);
+            });
           }
           if (
             (state.userActionRevisionByThreadKey[threadKey] ?? 0) !== expectedUserActionRevision

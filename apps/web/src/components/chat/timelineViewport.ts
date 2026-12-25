@@ -66,6 +66,38 @@ const UP_KEYS = new Set(["PageUp", "Home", "ArrowUp"]);
 const DOWN_KEYS = new Set(["PageDown", "End", "ArrowDown", " "]);
 // Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
 const SCROLLBAR_HIT_PX = 16;
+const UPWARD_WHEEL_RELEASE_PX = 12;
+const UPWARD_WHEEL_WINDOW_MS = 180;
+
+/**
+ * Absorbs tiny accidental upward trackpad micro-jitter while still releasing
+ * immediately on deliberate upward scrolls or mouse-wheel notches.
+ */
+export function createUpwardWheelGate(
+  thresholdPx: number = UPWARD_WHEEL_RELEASE_PX,
+  windowMs: number = UPWARD_WHEEL_WINDOW_MS,
+) {
+  let accumulatedPx = 0;
+  let lastUpAt = -Infinity;
+  return (event: { readonly deltaY: number; readonly deltaMode: number; readonly now: number }) => {
+    if (event.deltaY >= 0) {
+      accumulatedPx = 0;
+      return false;
+    }
+    if (event.deltaMode !== 0) {
+      accumulatedPx = 0;
+      return true;
+    }
+    if (event.now - lastUpAt > windowMs) {
+      accumulatedPx = 0;
+    }
+    lastUpAt = event.now;
+    accumulatedPx += Math.abs(event.deltaY);
+    if (accumulatedPx < thresholdPx) return false;
+    accumulatedPx = 0;
+    return true;
+  };
+}
 
 /**
  * Owns the timeline scroll node's input listeners for as long as the node is
@@ -80,13 +112,28 @@ export function attachTimelineViewport(
   const listeners = new Set<(navigation: TimelineNavigation) => void>();
   const followReleasedListeners = new Set<() => void>();
   let programmaticHolds = 0;
+  const upwardWheelReleases = createUpwardWheelGate();
   const emit = (navigation: TimelineNavigation) => {
     for (const listener of listeners) listener(navigation);
   };
   const handleWheel = (event: WheelEvent) => {
     if (event.ctrlKey || !isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event))
       return;
-    emit({ source: "wheel", direction: event.deltaY < 0 ? "up" : "down" });
+    if (event.deltaY < 0) {
+      if (
+        !upwardWheelReleases({
+          deltaY: event.deltaY,
+          deltaMode: event.deltaMode,
+          now: performance.now(),
+        })
+      ) {
+        return;
+      }
+      emit({ source: "wheel", direction: "up" });
+      return;
+    }
+    upwardWheelReleases({ deltaY: event.deltaY, deltaMode: event.deltaMode, now: 0 });
+    emit({ source: "wheel", direction: "down" });
   };
   const handleTouchMove = () => emit({ source: "touch" });
   // Scrollbar drags produce no wheel/touch events. The scroll node's own padding

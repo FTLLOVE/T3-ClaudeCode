@@ -22,6 +22,8 @@ export type ThreadActionMenuId =
   | "unsnooze"
   | "rename"
   | "regenerate-title"
+  | "read-agents"
+  | "toggle-completed-agents"
   | "mark-unread"
   | "share-guest"
   | "copy"
@@ -94,6 +96,8 @@ export function buildDraftActionMenuItems(
 }
 
 export interface ThreadActionMenuState {
+  readonly agentReadLabel?: string | null;
+  readonly agentFilterLabel?: string | null;
   readonly canOperate: boolean;
   readonly canFind?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
@@ -131,6 +135,8 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "find",
     "new-thread-on-branch",
     "project-settings",
+    "read-agents",
+    "toggle-completed-agents",
     "mark-unread",
     "share-guest",
     "copy",
@@ -218,6 +224,10 @@ export function buildThreadActionMenuItems(
             disabled: state.isRegeneratingTitle,
           },
         ]
+      : []),
+    ...(state.agentReadLabel ? [{ id: "read-agents" as const, label: state.agentReadLabel }] : []),
+    ...(state.agentFilterLabel
+      ? [{ id: "toggle-completed-agents" as const, label: state.agentFilterLabel }]
       : []),
     { id: "mark-unread", label: resolve(msg("Mark unread")), icon: "mail-open" },
     ...(state.canShareWithGuest

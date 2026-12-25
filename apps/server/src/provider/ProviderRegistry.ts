@@ -579,6 +579,7 @@ export const layer = Layer.effect(
     ) {
       const maintenanceActionStates = yield* Ref.get(maintenanceActionStatesRef);
       const updateState = maintenanceActionStates.get(provider.instanceId)?.update;
+      if (provider.updateState === updateState) return provider;
       if (!updateState) {
         const { updateState: _updateState, ...providerWithoutUpdateState } = provider;
         return providerWithoutUpdateState;
@@ -589,6 +590,7 @@ export const layer = Layer.effect(
       };
     });
 
+    let appliedPolicies = initialManifest.compatibility;
     const upsertProviders = Effect.fn("upsertProviders")(function* (
       nextProviders: ReadonlyArray<ServerProvider>,
       options?: {
@@ -624,11 +626,15 @@ export const layer = Layer.effect(
             );
           }
 
+          const policiesChanged = manifest.compatibility !== appliedPolicies;
           const providers = orderProviderSnapshots(
             [...mergedProviders.values()].map((provider) =>
-              classifyCompatibility(provider, manifest),
+              policiesChanged || updatedKeys.has(snapshotInstanceKey(provider))
+                ? classifyCompatibility(provider, manifest)
+                : provider,
             ),
           );
+          appliedPolicies = manifest.compatibility;
           const providersToPersist = providers.filter((provider) =>
             updatedKeys.has(snapshotInstanceKey(provider)),
           );
@@ -657,7 +663,11 @@ export const layer = Layer.effect(
     const refreshCompatibility = Effect.gen(function* () {
       if (!(yield* Ref.getAndSet(compatibilityRefreshRunning, true))) {
         yield* manifestService.refresh.pipe(
-          Effect.andThen(upsertProviders([], { persist: false })),
+          Effect.flatMap((manifest) => {
+            // Cached manifest reads reuse the same immutable policy list.
+            if (manifest.compatibility === appliedPolicies) return Effect.void;
+            return upsertProviders([], { persist: false }).pipe(Effect.asVoid);
+          }),
           Effect.ensuring(Ref.set(compatibilityRefreshRunning, false)),
           Effect.forkIn(serviceScope),
         );

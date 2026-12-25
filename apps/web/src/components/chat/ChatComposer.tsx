@@ -13,7 +13,7 @@ import {
 } from "./runtimeModeConfig";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
-import { useIsZhLocale } from "../../localCustomI18n";
+import { desktopText, useIsZhLocale } from "../../localCustomI18n";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { LocalComposerFooterMenuItems, LocalComposerUsage } from "./LocalComposerUsage";
 import {
@@ -24,7 +24,7 @@ import {
   nextCycledExecutionMode,
 } from "./LocalExecutionModeControl";
 import { derivePastedCardFileName } from "./LocalPastedTextCard";
-import { useLocalCcSwitchLogsDialogStore } from "../usage/LocalCcSwitchLogsDialog";
+import { useLocalCcSwitchLogsDialogStore } from "../usage/localCcSwitchLogsDialogStore";
 import { Menu, MenuCheckboxItem, MenuPopup, MenuSeparator } from "../ui/menu";
 import type { LocalComposerTurnSpeed } from "./localComposerSpeed";
 import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -1201,6 +1201,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
     compactSlashCommandAvailable,
+    planLabel:
+      LOCAL_CUSTOM_DESKTOP &&
+      handleInteractionModeChange &&
+      !isSendBusy &&
+      !questionRequest &&
+      !activePendingApproval
+        ? getLocalExecutionModeSpec("plan", isLocalZh).title
+        : undefined,
     selectedProvider,
     selectedProviderSkills,
     selectedProviderSlashCommands,
@@ -2055,6 +2063,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (item.type === "slash-command") {
+      if (item.command === "plan" && handleInteractionModeChange) {
+        if (
+          !applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+            expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          })
+        ) {
+          return;
+        }
+        setComposerHighlightedItemId(null);
+        applyLocalExecutionModeChoice({
+          nextMode: "plan",
+          currentInteractionMode: props.interactionMode ?? "default",
+          currentRuntimeMode: compatibleRuntimeMode,
+          runtimeModeOptions: compatibleRuntimeModeOptions,
+          onInteractionModeChange: handleInteractionModeChange,
+          onRuntimeModeChange: handleRuntimeModeChange,
+        });
+        return;
+      }
       if (item.command === "model") {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
@@ -2483,6 +2510,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onCompactContext();
   };
   const compactThreadContextStable = useStableCallback(compactThreadContext);
+  const insertLocalCommand = useStableCallback((name: string) => {
+    const text = promptRef.current;
+    if (text.trimStart().startsWith("/")) return;
+    // 原生命令必须放在正文前。浏览命令时用空格隔开草稿，避免文件路径干扰搜索。
+    const prefix = name ? `/${name} ` : text ? "/ " : "/";
+    applyPromptReplacementStable(0, 0, prefix, {
+      expandedCursorAfterReplace: name ? prefix.length + text.length : 1,
+    });
+  });
   const expandMobileComposer = () => {
     if (composerBlurFrameRef.current !== null) {
       window.cancelAnimationFrame(composerBlurFrameRef.current);
@@ -2647,6 +2683,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : expandedControlsIconOnlyBlockCount;
   const composerControls = (
     <ComposerControlsBar
+      localCommands={
+        LOCAL_CUSTOM_DESKTOP && !activePendingUserInput && !activePendingApproval
+          ? {
+              commands: selectedProviderSlashCommands,
+              canInsert: !prompt.trimStart().startsWith("/") && multipleModelSelections === null,
+              insert: insertLocalCommand,
+              compact:
+                !compactThreadUnavailable && !compactDisabled && routeKind === "server"
+                  ? compactThreadContextStable
+                  : undefined,
+            }
+          : undefined
+      }
       environmentId={environmentId}
       workspaceCwd={gitCwd}
       routeKind={routeKind}
@@ -3607,7 +3656,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const runningUsageModel =
     phase === "running" ? (reportedModelSelection ?? activeThreadModelSelection) : null;
   const usageProvider = runningUsageModel
-    ? (providerStatuses.find((provider) => provider.instanceId === runningUsageModel.instanceId) ?? null)
+    ? (providerStatuses.find((provider) => provider.instanceId === runningUsageModel.instanceId) ??
+      null)
     : selectedProviderStatus;
   const expandedComposerControls =
     LOCAL_CUSTOM_DESKTOP && desktopComposer ? (
@@ -3627,12 +3677,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             size="xs"
             type="button"
             onClick={() => setDetailedOnce(false)}
-            aria-label={isLocalZh ? "取消本次详细回复" : "Cancel detailed reply"}
+            aria-label={desktopText(isLocalZh, "Cancel detailed reply")}
           >
-            {isLocalZh ? "本次详细 ×" : "Detailed once ×"}
+            {desktopText(isLocalZh, "Detailed once ×")}
           </Button>
         ) : null}
         <LocalComposerUsage
+          footerMenuOpen={footerMenuPosition !== null}
           environmentId={environmentId}
           threadRef={routeKind === "server" ? routeThreadRef : null}
           cwd={gitCwd}
@@ -3679,7 +3730,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             }
           >
             <MenuCheckboxItem checked={detailedOnce} onCheckedChange={setDetailedOnce}>
-              {isLocalZh ? "仅下次详细回复" : "Detailed reply once"}
+              {desktopText(isLocalZh, "Detailed reply once")}
             </MenuCheckboxItem>
             <MenuSeparator />
             <LocalComposerFooterMenuItems
@@ -3753,7 +3804,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         toastManager.add({
           type: "info",
-          title: isLocalZh ? `已切换至：${spec.title}` : `Switched to: ${spec.title}`,
+          title: desktopText(isLocalZh, "Switched to: {value}", spec.title),
           description: spec.description,
           timeout: 1800,
           data: { hideCopyButton: true },
@@ -4015,8 +4066,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   : "px-4 pb-2 pt-3.5 sm:pt-4",
                 attachmentInBody && composerAttachButton
                   ? LOCAL_CUSTOM_DESKTOP
-                    ? "ps-[3rem]"
-                    : "ps-[2.375rem]"
+                    ? "ps-12"
+                    : "ps-9.5"
                   : LOCAL_CUSTOM_DESKTOP && desktopComposer && "ps-4",
                 isComposerCollapsedMobile && "hidden",
               )}

@@ -167,6 +167,8 @@ import {
   GitResolvePullRequestResult,
   GitRunStackedActionInput,
   VcsStatusInput,
+  VcsProjectChanges,
+  VcsProjectChangesInput,
   VcsBranchStatus,
   VcsStatusSubscriptionInput,
   VcsRefreshStatusResult,
@@ -698,6 +700,7 @@ export const WS_METHODS = {
 
   subscribeVcsStatus: "subscribeVcsStatus",
   subscribeVcsBranch: "subscribeVcsBranch",
+  vcsProjectChanges: "vcs.projectChanges",
   vcsRefreshBranch: "vcs.refreshBranch",
   subscribeWorktreeSetup: "subscribeWorktreeSetup",
   worktreeSetupCancel: "worktreeSetup.cancel",
@@ -1785,6 +1788,12 @@ const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
   stream: true,
 });
 
+const WsVcsProjectChangesRpc = Rpc.make(WS_METHODS.vcsProjectChanges, {
+  payload: VcsProjectChangesInput,
+  success: VcsProjectChanges,
+  error: Schema.Union([GitManagerServiceError, EnvironmentAuthorizationError]),
+});
+
 const WsVcsRefreshBranchRpc = Rpc.make(WS_METHODS.vcsRefreshBranch, {
   payload: VcsStatusInput,
   success: Schema.Void,
@@ -2544,6 +2553,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderMcpSignInCompleteRpc,
   WsSubscribeVcsStatusRpc,
   WsSubscribeVcsBranchRpc,
+  WsVcsProjectChangesRpc,
   WsVcsRefreshBranchRpc,
   WsSubscribeWorktreeSetupRpc,
   WsWorktreeSetupCancelRpc,

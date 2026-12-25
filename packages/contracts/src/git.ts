@@ -111,6 +111,24 @@ export const VcsStatusInput = Schema.Struct({
 });
 export type VcsStatusInput = typeof VcsStatusInput.Type;
 
+export const VcsProjectChangesInput = Schema.Struct({
+  ...VcsStatusInput.fields,
+  includeFiles: Schema.Boolean,
+});
+export type VcsProjectChangesInput = typeof VcsProjectChangesInput.Type;
+
+export const VcsProjectChanges = Schema.Struct({
+  count: Schema.Number,
+  files: Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      previousPath: Schema.NullOr(Schema.String),
+      status: Schema.String,
+    }),
+  ),
+});
+export type VcsProjectChanges = typeof VcsProjectChanges.Type;
+
 export const VcsBranchStatus = Schema.Struct({
   refName: Schema.NullOr(Schema.String),
   /** Absent from older servers, where a removed checkout looks like a detached HEAD. */

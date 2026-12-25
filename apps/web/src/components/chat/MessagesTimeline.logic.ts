@@ -1,4 +1,4 @@
-import { desktopText } from "~/localCustomI18n";
+import { desktopText, isActiveLocaleZh } from "~/localCustomI18n";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
@@ -82,7 +82,7 @@ import {
   formatReadToolLabel,
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivityCopy";
-import { isHostPath } from "@t3tools/shared/path";
+import { fileDisplayName, isHostPath } from "@t3tools/shared/path";
 import { LOCAL_CUSTOM_DESKTOP, type TranscriptView } from "../../localCustom";
 
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
@@ -479,15 +479,17 @@ export function resolveTimelineMinimapCurrentIndex(input: {
   if (input.visibleStart == null || input.visibleEnd == null) {
     return null;
   }
-  let precedingIndex: number | null = null;
-  for (const [index, rowIndex] of input.rowIndices.entries()) {
-    if (rowIndex >= input.visibleStart) {
-      // Prefer the first visible user message, otherwise the turn being read.
-      return rowIndex <= input.visibleEnd ? index : precedingIndex;
-    }
-    precedingIndex = index;
+  // User rows are ordered. Prefer the first visible prompt, then the preceding turn.
+  const { rowIndices, visibleStart, visibleEnd } = input;
+  let low = 0;
+  let high = rowIndices.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (rowIndices[mid]! < visibleStart) low = mid + 1;
+    else high = mid;
   }
-  return precedingIndex;
+  if (low < rowIndices.length && rowIndices[low]! <= visibleEnd) return low;
+  return low === 0 ? null : low - 1;
 }
 
 function resolveTimelineSideGutter(viewportWidth: number, contentWidth: number): number {
@@ -553,6 +555,16 @@ export type TimelineLatestRun = Pick<
 
 const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
+interface StandardProgressRow {
+  readonly label: string;
+  readonly expandable: boolean;
+  readonly active?: WorkLogEntry | "thinking";
+  readonly showTimer?: boolean;
+  readonly metaLabel?: string;
+  readonly metaTone?: "muted" | "error";
+  readonly stepCount?: number;
+}
+
 export type MessagesTimelineRow = MessagesTimelineRowContent & {
   readonly continuesWorkLog?: boolean;
 };
@@ -590,6 +602,7 @@ type MessagesTimelineRowContent =
       createdAt: string | null;
       /** A running compaction owns the working row, so its divider appears only once it ends. */
       compacting?: true;
+      progress?: StandardProgressRow;
     }
   | {
       kind: "thinking";
@@ -720,11 +733,6 @@ type MessagesTimelineRowContent =
       mcpApp: McpAppReference;
     };
 
-export interface StableMessagesTimelineRowsState {
-  byId: Map<string, MessagesTimelineRow>;
-  result: MessagesTimelineRow[];
-}
-
 function workGroupId(timelineEntryId: string): string {
   return `work-group:${timelineEntryId}`;
 }
@@ -819,16 +827,22 @@ interface SupersededAttemptFold {
 // Only an explicit final phase proves a reply cut short by steering was an answer.
 function retainedAssistantReplyEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
+  standard = false,
 ): ReadonlySet<string> {
   const replyEntryIds = new Set<string>();
   const lastOutputByAttemptId = new Map<RunAttemptId, TimelineEntry>();
   for (const entry of timelineEntries) {
-    if (
-      entry.kind === "message" &&
-      entry.projectedItem?.item.type === "assistant_message" &&
-      entry.projectedItem.item.phase === "final_answer"
-    )
-      replyEntryIds.add(entry.id);
+    if (entry.kind === "message" && entry.message.role === "assistant") {
+      const item = entry.projectedItem?.item;
+      const phase = item?.type === "assistant_message" ? item.phase : undefined;
+      if (
+        phase === "final_answer" ||
+        (standard &&
+          entry.attempt?.status !== "superseded" &&
+          (phase === "partial_answer" || entry.message.attachments?.length))
+      )
+        replyEntryIds.add(entry.id);
+    }
 
     if (
       entry.attempt?.status !== "superseded" ||
@@ -1098,7 +1112,6 @@ function itemizedFailedRunIds(
 }
 
 function deriveTurnFolds(input: {
-  deferredOnly?: boolean;
   timelineEntries: ReadonlyArray<TimelineEntry>;
   terminalAssistantMessageIds: ReadonlySet<string>;
   latestRun: TimelineLatestRun | null;
@@ -1106,6 +1119,7 @@ function deriveTurnFolds(input: {
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
   retainedAssistantReplyEntryIds: ReadonlySet<string>;
+  standard?: boolean;
   resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
@@ -1214,14 +1228,6 @@ function deriveTurnFolds(input: {
     ) {
       continue;
     }
-    // 尚未载入的历史记录依赖折叠行按需取回，不能直接把占位项当作完整记录。
-    if (
-      input.deferredOnly &&
-      !group.entries.some(
-        (entry) => entry.kind === "work" && entry.entry.projectedItem?.item.deferredWork,
-      )
-    )
-      continue;
     if (group.hasStreamingMessage) {
       continue;
     }
@@ -1239,8 +1245,8 @@ function deriveTurnFolds(input: {
       const isFoldableTrailingActivity =
         entry.kind === "work" &&
         entry.entry.toolLifecycleStatus !== "inProgress" &&
-        (LOCAL_CUSTOM_DESKTOP
-          ? !isBlockingActivity(entry.entry)
+        (LOCAL_CUSTOM_DESKTOP || input.standard
+          ? !keepActivityVisible(entry.entry, input.standard)
           : !workEntryDisplayIndicatesToolFailure(entry.entry));
       if (!isCompaction && index > terminalEntryIndex && !isFoldableTrailingActivity) {
         continue;
@@ -1253,7 +1259,11 @@ function deriveTurnFolds(input: {
       ) {
         continue;
       }
-      if (LOCAL_CUSTOM_DESKTOP && entry.kind === "work" && isBlockingActivity(entry.entry))
+      if (
+        (LOCAL_CUSTOM_DESKTOP || input.standard) &&
+        entry.kind === "work" &&
+        keepActivityVisible(entry.entry, input.standard)
+      )
         continue;
       if (entry.kind === "work" && entry.entry.itemType === "notification") continue;
       if (entry.kind === "work" && entry.entry.questionAnswer !== undefined) continue;
@@ -1316,13 +1326,21 @@ function deriveTurnFolds(input: {
       new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])));
     const firstSegment = group.entries.slice(0, group.steerSegments[0]?.startIndex);
     const firstHiddenIds = segmentHiddenIds(firstSegment);
+    const result =
+      input.standard && !isLatestInterruptedTurn && group.steerSegments.length === 0
+        ? completedTurnSummary(
+            firstSegment,
+            input.timelineEntries[promptIndexByRunId.get(runId) ?? -1],
+            duration,
+          )
+        : undefined;
     foldsByAnchorEntryId.set(group.anchorEntryId, {
       runId,
       anchorEntryId: group.anchorEntryId,
       createdAt: group.startBoundary ?? firstEntry.createdAt,
       hiddenEntryIds: firstHiddenIds,
       entryIds: new Set(firstSegment.map((entry) => entry.id)),
-      label,
+      label: result ?? label,
     });
     for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
@@ -1506,6 +1524,16 @@ function isBlockingActivity(work: WorkLogEntry): boolean {
   return work.tone === "error" && !isToolAttempt(work);
 }
 
+function recoveredRetry(work: WorkLogEntry) {
+  const item = work.structuredPayload;
+  return item?.type === "error" && item.retry !== undefined && item.status === "completed";
+}
+
+function keepActivityVisible(work: WorkLogEntry, standard = false) {
+  if (standard && work.sourceActivityKind === "runtime.warning") return true;
+  return isBlockingActivity(work) && !(standard && recoveredRetry(work));
+}
+
 function isToolAttempt(work: WorkLogEntry): boolean {
   return (
     work.itemType === "command_execution" ||
@@ -1577,36 +1605,197 @@ export function localActivityLabel(
   entries: ReadonlyArray<TimelineEntry>,
   chineseUi: boolean,
   current = entries.at(-1),
+  showStepCount = true,
 ): string {
   const boundary = lastResponseBoundaryIndex(entries);
-  const prompt = entries[boundary];
-  const zh =
-    chineseUi ||
-    (prompt?.kind === "message" && /\p{Script=Han}/u.test(prompt.message.text.slice(0, 256)));
+  const zh = chineseUi || promptIsChinese(entries[boundary]);
+  let actions = 0;
+  for (let i = boundary + 1; i < entries.length; i++) {
+    const item = entries[i]!;
+    if (item.kind !== "work" || !isToolAttempt(item.entry)) continue;
+    actions++;
+  }
+  const label = activityDescription(current, zh);
+  return showStepCount && actions > 1
+    ? zh
+      ? `${label} · ${actions} 项操作`
+      : `${label} · ${actions} actions`
+    : label;
+}
+
+function hasChineseText(text: string): boolean {
+  return /\p{Script=Han}/u.test(text);
+}
+
+function hasEnoughChineseForHeadline(text: string): boolean {
+  let count = 0;
+  for (const ch of text) {
+    if (/\p{Script=Han}/u.test(ch)) {
+      count += 1;
+      if (count >= 2) return true;
+    }
+  }
+  return false;
+}
+
+function promptIsChinese(prompt: TimelineEntry | undefined) {
+  return prompt?.kind === "message" && hasChineseText(prompt.message.text.slice(0, 256));
+}
+
+function cleanThoughtHeadline(raw: string, zh: boolean): string | null {
+  const cleaned = raw
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "")
+    .replace(/`+|\*\*|~~/g, "")
+    .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?![\w*])/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .replace(/^(?:thinking|thought|思考|分析)\s*[:：]\s*/iu, "")
+    .replace(/[。！？.!?，；：,:;]+$/u, "")
+    .trim();
+  if (cleaned.length < 4) return null;
+  if (zh && !hasEnoughChineseForHeadline(cleaned)) return null;
+  return cleaned.length > 68 ? `${cleaned.slice(0, 67).trimEnd()}…` : cleaned;
+}
+
+// 仅扫描末尾已闭合的标题或完整语义句，避免流式逐字输出频繁分配与抖动。
+export function latestThoughtHeadline(markdown: string | undefined, zh = false): string | null {
+  if (!markdown) return null;
+  const source = markdown.length > 1200 ? markdown.slice(-1200) : markdown;
+  const lines = source.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!.trim();
+    if (!line) continue;
+    const bold = /^(?:#{1,6}\s+)?\*\*([^*\r\n]{2,100})\*\*[ \t]*$/.exec(line)?.[1];
+    if (bold) {
+      const text = cleanThoughtHeadline(bold, zh);
+      if (text) return text;
+    }
+    if (i < lines.length - 1) {
+      const heading = /^#{1,4}\s+([^\r\n]{2,100})$/.exec(line)?.[1];
+      if (heading) {
+        const text = cleanThoughtHeadline(heading, zh);
+        if (text) return text;
+      }
+    }
+  }
+  const tail = source.length > 400 ? source.slice(-400) : source;
+  let lastSentence: string | null = null;
+  for (const match of tail.matchAll(/[^\r\n。！？.!?]+(?:[。！？]|[.!?](?=\s|$)|\r?\n)/gu)) {
+    const text = cleanThoughtHeadline(match[0], zh);
+    if (text) lastSentence = text;
+  }
+  if (lastSentence) return lastSentence;
+  let lastClause: string | null = null;
+  for (const match of tail.matchAll(/[^，；：,;:\r\n]{6,}[，；：]/gu)) {
+    const text = cleanThoughtHeadline(match[0], zh);
+    if (text) lastClause = text;
+  }
+  return lastClause;
+}
+
+function activityDescription(current: TimelineEntry | undefined, zh: boolean) {
   if (current?.kind === "message" && current.message.role === "assistant") {
     return desktopText(zh, "Preparing response");
   }
   if (current?.kind === "work" && current.entry.itemType === "reasoning") {
-    return desktopText(zh, "Thinking");
+    return latestThoughtHeadline(current.entry.detail, zh) ?? desktopText(zh, "Thinking");
   }
   if (current?.kind === "work" && isToolAttempt(current.entry)) {
-    const work = current.entry;
-    const cmd = work.command?.trim().slice(0, 256) ?? "";
-    const action = toolGroupAction(work);
-    if (action === "browser" || /\b(?:ego-browser|playwright|agent-browser)\b/i.test(cmd))
-      return desktopText(zh, "Checking page");
-    if (action === "edit") return desktopText(zh, "Editing files");
-    if (action === "search") return desktopText(zh, "Searching");
-    if (action === "code-search" || /^(?:rg|grep|find|git grep)\b/.test(cmd))
-      return desktopText(zh, "Searching code");
-    if (/^git\s+(?:diff|status|show)\b/.test(cmd)) return desktopText(zh, "Reviewing changes");
-    if (/\b(?:vitest|pytest|typecheck|go test|npm test|pnpm test|vp test)\b/.test(cmd))
-      return desktopText(zh, "Checking results");
-    if (action === "read" || /^(?:cat|head|tail|sed|ls)\b/.test(cmd))
-      return desktopText(zh, "Reading files");
-    if (cmd && work.toolLifecycleStatus === "inProgress") return desktopText(zh, "Running command");
+    return toolActivityDescription(current.entry, zh);
   }
   return desktopText(zh, "Working");
+}
+
+function toolActivityDescription(work: WorkLogEntry, zh: boolean, standard = false) {
+  const done = standard && work.toolLifecycleStatus === "completed";
+  const command = work.command?.trim().slice(0, 256) ?? "";
+  const cmd = standard && command ? commandDisplayText(command) : command;
+  const action = toolGroupAction(work);
+  if (standard && work.itemType === "dynamic_tool") {
+    const presentation = resolveWorkEntryToolPresentation(work, undefined, m);
+    if (presentation && (!zh || hasChineseText(presentation.displayName))) {
+      return presentation.displayName;
+    }
+    const item = work.structuredPayload;
+    if (!done && item?.type === "dynamic_tool") {
+      const title = dynamicToolTitle(item.toolName, item.input, item.title, m);
+      if (title && (!zh || hasChineseText(title))) return title;
+    }
+  }
+  if (action === "browser" || /^(?:npx\s+)?(?:ego-browser|playwright|agent-browser)\b/i.test(cmd))
+    return desktopText(zh, done ? "Checked page" : "Checking page");
+  if (action === "edit") {
+    const item = work.structuredPayload;
+    const change = item?.type === "file_change" ? item.changes?.[0] : undefined;
+    const file = standard && work.changedFiles?.length === 1 && work.changedFiles[0];
+    if (!file) return desktopText(zh, done ? "Edited files" : "Editing files");
+    const name = fileDisplayName(file);
+    if (change?.operation === "add" || change?.operation === "create")
+      return desktopText(zh, done ? "Created {value}" : "Creating {value}", name);
+    if (change?.operation === "delete")
+      return desktopText(zh, done ? "Deleted {value}" : "Deleting {value}", name);
+    return desktopText(zh, done ? "Edited {value}" : "Editing {value}", name);
+  }
+  if (action === "search") return desktopText(zh, done ? "Searched the web" : "Searching");
+  if (action === "code-search" || /^(?:rg|grep|find|fd|git grep)\b/.test(cmd))
+    return desktopText(zh, done ? "Searched code" : "Searching code");
+  if (/^git\s+(?:diff|status|show)\b/.test(cmd))
+    return desktopText(zh, done ? "Reviewed changes" : "Reviewing changes");
+  if (
+    /^(?:(?:npx|bunx)\s+)?(?:vitest|pytest|jest|go test|(?:npm|pnpm|yarn|bun|vp) (?:run )?test)\b/.test(
+      cmd,
+    )
+  )
+    return standard
+      ? desktopText(zh, done ? "Ran tests" : "Running tests")
+      : desktopText(zh, "Checking results");
+  if (/^(?:(?:npm|pnpm|yarn|bun|vp) (?:run )?)?(?:typecheck|tsc|lint|check)\b/.test(cmd))
+    return desktopText(zh, done ? "Checked results" : "Checking results");
+  if (standard && /^(?:go|npm|pnpm|yarn|bun|vp) (?:run )?build\b/.test(cmd))
+    return desktopText(zh, done ? "Ran build" : "Building project");
+  if (action === "read" || /^(?:cat|head|tail|sed|ls)\b/.test(cmd)) {
+    // 摘要只使用确认过的单个文件名，命令参数、完整路径和搜索内容留在详情中。
+    const paths = standard && !work.command ? workEntryReadRawPaths(work) : [];
+    const path =
+      standard && (work.command ? shellReadTarget(work.command) : paths.length === 1 && paths[0]);
+    if (path && !/[\r\n]/.test(path))
+      return desktopText(zh, done ? "Read {value}" : "Reading {value}", fileDisplayName(path));
+    return desktopText(zh, done ? "Read files" : "Reading files");
+  }
+  if (standard && work.itemType === "command_execution")
+    return desktopText(zh, done ? "Ran command" : "Running command");
+  if (cmd && work.toolLifecycleStatus === "inProgress") return desktopText(zh, "Running command");
+  return desktopText(zh, standard ? (done ? "Used tool" : "Running tool") : "Working");
+}
+
+function completedTurnSummary(
+  entries: readonly TimelineEntry[],
+  prompt: TimelineEntry | undefined,
+  duration: string | null,
+) {
+  let edit: WorkLogEntry | undefined;
+  let multiple = false;
+  for (const entry of entries) {
+    if (
+      entry.kind !== "work" ||
+      entry.entry.itemType !== "file_change" ||
+      entry.entry.toolLifecycleStatus !== "completed" ||
+      workEntryDisplayIndicatesToolFailure(entry.entry) ||
+      entry.attempt?.status === "superseded"
+    )
+      continue;
+    if (edit) {
+      multiple = true;
+      break;
+    }
+    edit = entry.entry;
+  }
+  const zh = isActiveLocaleZh() || promptIsChinese(prompt);
+  if (!edit) return zh && duration ? desktopText(zh, "{value} total", duration) : undefined;
+  const result = multiple
+    ? desktopText(zh, "Edited files")
+    : toolActivityDescription(edit, zh, true);
+  return duration ? `${result} · ${desktopText(zh, "{value} total", duration)}` : result;
 }
 
 export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string | null {
@@ -1744,6 +1933,283 @@ function editStat(entries: readonly WorkLogEntry[]) {
   return { additions, deletions };
 }
 
+// 标准视图只从本轮公开消息、计划和工具事件取信息。最新说明可晚于工具启动。
+function standardProgress(input: MessagesTimelineRowsInput, resolve: MessageResolver) {
+  const entries = input.timelineEntries;
+  const boundary = entries.findLastIndex(
+    (entry) => timelineEntryStartsResponse(entry) || timelineEntryIsSteer(entry),
+  );
+  const zh = isActiveLocaleZh() || promptIsChinese(entries[boundary]);
+  const runId = input.runningRunId ?? input.latestRun?.runId;
+  let messageId: string | undefined;
+  let active: WorkLogEntry | undefined;
+  let latest: WorkLogEntry | undefined;
+  let latestThought: string | null = null;
+  let stage: string | undefined;
+  let blocked = false;
+  let tailStreamingReply = false;
+  let stepCount = 0;
+  const runningTools: WorkLogEntry[] = [];
+  const succeeded = new Set<string>();
+  const recovered = new Set<string>();
+  for (let i = entries.length - 1; i > boundary; i--) {
+    const entry = entries[i]!;
+    if (entry.attempt?.status === "superseded") continue;
+    const id = timelineEntryRunId(entry);
+    if (runId && id && runId !== id) continue;
+    if (entry.kind === "message" && entry.message.role === "assistant" && !messageId) {
+      messageId = entry.id;
+      // 仅在末尾回复正实时流式输出且之后无新操作时暂隐加载行；运行中的工具在循环后仍具有最高优先级。
+      tailStreamingReply = !latest && !active && entry.message.streaming;
+      continue;
+    }
+    if (entry.kind !== "work") continue;
+    const work = entry.entry;
+    const item = work.structuredPayload;
+    if (item?.type === "todo_list") {
+      stage ??= item.steps.find((step) => step.status === "running")?.text ?? "";
+      continue;
+    }
+    if (recoveredRetry(work)) continue;
+    if (isBlockingActivity(work)) {
+      if (!latest) blocked = true;
+      continue;
+    }
+    const running =
+      work.toolLifecycleStatus === "inProgress" && (!item || item.status === "running");
+    if (work.itemType === "reasoning") {
+      if (!latest && !messageId) {
+        latestThought ??= latestThoughtHeadline(work.detail, zh);
+        if (running) active ??= work;
+      }
+      continue;
+    }
+    if (!isToolAttempt(work) || work.questionAnswer) continue;
+    latest ??= work;
+    if (workEntryDisplayIndicatesToolFailure(work)) {
+      if (work.toolLifecycleStatus !== "declined" && work.command && succeeded.has(work.command)) {
+        recovered.add(entry.id);
+        continue;
+      }
+      stepCount++;
+      continue;
+    }
+    stepCount++;
+    if (work.command && work.toolLifecycleStatus === "completed") succeeded.add(work.command);
+    if (running) {
+      runningTools.push(work);
+      if (!active || active.itemType === "reasoning") active = work;
+    }
+  }
+
+  const { timelineEntries, hasDetails } = timelineRowEntries(input, { messageId, recovered });
+  const inlineApproval = Boolean(input.pendingApprovalRequestIds?.size);
+  const waiting = input.awaitingUser || inlineApproval;
+  // 切换会话时缓存里的工具可能早已结束，同步状态由现有页脚负责。
+  if (input.syncing && !waiting) return { timelineEntries };
+  const children = runId ? runningSubagentsAtRunTail(entries, runId) : 0;
+  const paused =
+    input.latestRun?.status === "waiting" || latest?.structuredPayload?.status === "waiting";
+  const answering = tailStreamingReply && runningTools.length === 0 && !active;
+  if (waiting || paused || blocked || input.startingLabel) active = undefined;
+  const expandable = hasDetails || input.localSummary === "expanded";
+  const latestAction = latest ? toolGroupAction(latest) : undefined;
+  const latestPhase: "initial" | "analyzing" | "verifying" = !latest
+    ? "initial"
+    : isFileRead(latest) ||
+        latestAction === "read" ||
+        latestAction === "search" ||
+        latestAction === "code-search"
+      ? "analyzing"
+      : "verifying";
+  const rawHeader = input.startingLabel ? undefined : stage?.trim();
+  const header = rawHeader && (!zh || hasChineseText(rawHeader)) ? rawHeader : undefined;
+  let status: string | undefined;
+  if (waiting) {
+    if (input.awaitingUser === "input") status = desktopText(zh, "Waiting for your input");
+    else if (!inlineApproval) status = desktopText(zh, "Waiting for approval");
+  } else if (input.startingLabel) {
+    status =
+      zh && !hasChineseText(input.startingLabel) ? desktopText(zh, "Working") : input.startingLabel;
+  } else if (children && !active) {
+    const subagentLabel = waitingOnSubagentsLabel(children, resolve);
+    status =
+      zh && !hasChineseText(subagentLabel)
+        ? desktopText(zh, "Waiting on {value} subagents", children)
+        : subagentLabel;
+  } else if (paused) status = desktopText(zh, "Waiting");
+  else if (active) {
+    if (active.itemType === "reasoning") {
+      status =
+        latestThought ??
+        desktopText(
+          zh,
+          latestPhase === "analyzing"
+            ? "Analyzing context"
+            : latestPhase === "verifying"
+              ? "Reviewing results"
+              : "Thinking",
+        );
+    } else if (runningTools.length > 1) {
+      if (runningTools.every(isFileRead)) {
+        status = desktopText(zh, "Reading {value} files", runningTools.length);
+      } else if (runningTools.every((tool) => toolGroupAction(tool) === "edit")) {
+        status = desktopText(zh, "Editing {value} files", runningTools.length);
+      } else {
+        status = desktopText(zh, "Running {value} actions", runningTools.length);
+      }
+    } else {
+      status = toolActivityDescription(active, zh, true);
+    }
+  } else if (answering) {
+    status = desktopText(zh, "Streaming reply");
+  } else if (!blocked) {
+    if (latestThought) {
+      status = latestThought;
+    } else if (latest) {
+      status = desktopText(
+        zh,
+        latestPhase === "analyzing" ? "Analyzing context" : "Reviewing results",
+      );
+    } else if (messageId || header) {
+      status = desktopText(zh, "Thinking");
+    } else {
+      status = desktopText(zh, "Waiting for a response");
+    }
+  }
+
+  const heading = header || (!status && expandable ? desktopText(zh, "View activity") : undefined);
+  const payload = active?.structuredPayload;
+  const activeStartedAt = payload
+    ? payload.startedAt && DateTime.formatIso(payload.startedAt)
+    : (active?.createdAt ?? null);
+  const startedAt = input.activeTurnStartedAt ?? activeStartedAt ?? null;
+  const action =
+    active?.itemType === "reasoning"
+      ? ("thinking" as const)
+      : (active ?? (!waiting && !paused && !blocked ? ("thinking" as const) : undefined));
+  const showStepCount = input.showStepCount !== false;
+  const metaLabel =
+    showStepCount && stepCount > 1 ? desktopText(zh, "{value} steps", stepCount) : undefined;
+  const metaProps: Pick<StandardProgressRow, "metaLabel" | "metaTone" | "stepCount"> = metaLabel
+    ? {
+        metaLabel,
+        metaTone: "muted",
+        stepCount,
+      }
+    : {};
+  const showTurnTimer = Boolean(action);
+  return {
+    timelineEntries,
+    startedAt,
+    heading: heading
+      ? {
+          label: heading,
+          expandable,
+          ...(showTurnTimer ? { showTimer: true } : {}),
+          ...metaProps,
+        }
+      : undefined,
+    status: status
+      ? {
+          label: status,
+          expandable: !heading && expandable,
+          ...(action ? { active: action } : {}),
+          ...(!heading && showTurnTimer ? { showTimer: true } : {}),
+          ...(!heading ? metaProps : {}),
+        }
+      : undefined,
+  };
+}
+
+export interface TimelineLiveFollowBadge {
+  readonly label: string;
+  readonly metaLabel?: string;
+  readonly metaTone?: "muted" | "error";
+  readonly active: boolean;
+}
+
+const EMPTY_LIVE_FOLLOW_DIFFS: ReadonlyArray<TurnDiffSummary> = [];
+
+/**
+ * 脱离底部时为悬浮回底胶囊生成与实时状态行一致的简明进度摘要。
+ */
+export function deriveTimelineLiveFollowBadge(
+  input: {
+    readonly timelineEntries: ReadonlyArray<TimelineEntry>;
+    readonly latestRun: TimelineLatestRun | null;
+    readonly runningRunId?: RunId | null;
+    readonly isWorking: boolean;
+    readonly awaitingUser?: "approval" | "input" | null;
+    readonly startingLabel?: string | null;
+    readonly hasUnreadBelow?: boolean;
+    readonly showStepCount?: boolean;
+    readonly zh?: boolean;
+  },
+  resolve: MessageResolver = m,
+): TimelineLiveFollowBadge | null {
+  const boundary = input.timelineEntries.findLastIndex(
+    (entry) => timelineEntryStartsResponse(entry) || timelineEntryIsSteer(entry),
+  );
+  const zh = input.zh ?? (isActiveLocaleZh() || promptIsChinese(input.timelineEntries[boundary]));
+  if (input.awaitingUser === "input") {
+    return { label: desktopText(zh, "Waiting for your input"), active: false };
+  }
+  if (input.awaitingUser === "approval") {
+    return { label: desktopText(zh, "Waiting for approval"), active: false };
+  }
+  if (!input.isWorking) {
+    return input.hasUnreadBelow ? { label: desktopText(zh, "New reply"), active: false } : null;
+  }
+  const progress = standardProgress(
+    {
+      timelineEntries: input.timelineEntries,
+      latestRun: input.latestRun,
+      runningRunId: input.runningRunId ?? null,
+      isWorking: true,
+      awaitingUser: input.awaitingUser ?? null,
+      startingLabel: input.startingLabel ?? null,
+      transcriptView: "standard",
+      toolCallVisibility: "showAll",
+      turnDiffSummaries: EMPTY_LIVE_FOLLOW_DIFFS,
+      supportsConversationRollback: false,
+      ...(input.showStepCount === undefined ? {} : { showStepCount: input.showStepCount }),
+    },
+    resolve,
+  );
+  const rawLabel = progress.status?.label ?? desktopText(zh, "Streaming reply");
+  const label = zh && !hasChineseText(rawLabel) ? desktopText(true, "Working") : rawLabel;
+  const metaLabel = progress.status?.metaLabel ?? progress.heading?.metaLabel;
+  const metaTone = progress.status?.metaTone ?? progress.heading?.metaTone;
+  return {
+    label,
+    ...(metaLabel ? { metaLabel } : {}),
+    ...(metaTone ? { metaTone } : {}),
+    active: true,
+  };
+}
+
+/**
+ * 自适应平滑吐字推进：小块按字符稳步显现，突发大块在数帧内自然追齐且不拆断代理对。
+ */
+export function advanceSmoothStreamLength(
+  currentLength: number,
+  targetLength: number,
+  text: string,
+): number {
+  if (currentLength >= targetLength) return targetLength;
+  const remaining = targetLength - currentLength;
+  const step = Math.max(3, Math.ceil(remaining / 5));
+  let next = Math.min(targetLength, currentLength + step);
+  if (next < targetLength) {
+    const code = text.charCodeAt(next - 1);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      next += 1;
+    }
+  }
+  return next;
+}
+
 function timelineRowEntries(
   input: Pick<
     MessagesTimelineRowsInput,
@@ -1757,8 +2223,12 @@ function timelineRowEntries(
     | "localSummary"
     | "transcriptView"
   >,
+  progress?: { messageId: string | undefined; recovered: ReadonlySet<string> },
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
+  const hideReasoning =
+    input.transcriptView === "standard" ||
+    (!input.transcriptView && input.localSummary === "expanded");
   const entries =
     LOCAL_CUSTOM_DESKTOP || input.transcriptView
       ? input.timelineEntries.filter(
@@ -1766,8 +2236,7 @@ function timelineRowEntries(
             entry.kind !== "work" ||
             Boolean(entry.entry.projectedItem?.item.deferredWork) ||
             (entry.entry.itemType !== "todo_list" &&
-              ((input.transcriptView !== "standard" && input.localSummary !== "expanded") ||
-                entry.entry.itemType !== "reasoning")),
+              (!hideReasoning || entry.entry.itemType !== "reasoning")),
         )
       : input.timelineEntries;
   let shown = entries;
@@ -1779,14 +2248,18 @@ function timelineRowEntries(
     const answeringFrom = answering ? lastResponseBoundaryIndex(entries) + 1 : entries.length;
     const terminalIds = deriveTerminalAssistantMessageIds(entries);
     const steerAnswerIds = deriveInFlightSteerAnswerIds(entries);
-    const retainedReplyIds = retainedAssistantReplyEntryIds(entries);
+    const retainedReplyIds = retainedAssistantReplyEntryIds(
+      entries,
+      input.transcriptView === "standard",
+    );
     shown = entries.filter((entry, index) => {
       // Leave historical turns under their own disclosures while the live turn is folded.
       if (visibility !== "zen" && index < answeringFrom) return true;
       if (input.localSummary === "expanded" && index >= answeringFrom) return true;
       if ((LOCAL_CUSTOM_DESKTOP || input.localSummary) && entry.kind === "work") {
         const work = entry.entry;
-        if (isBlockingActivity(work)) return true;
+        if (progress && (progress.recovered.has(entry.id) || recoveredRetry(work))) return false;
+        if (keepActivityVisible(work, input.transcriptView === "standard")) return true;
         if (isToolAttempt(work) && !work.questionAnswer) return false;
       }
       if (entry.kind !== "message") {
@@ -1796,6 +2269,8 @@ function timelineRowEntries(
       return (
         message.role !== "assistant" ||
         message.id === input.revealedMessageId ||
+        (input.transcriptView === "standard" &&
+          (message.streaming || entry.id === progress?.messageId)) ||
         steerAnswerIds.has(message.id) ||
         retainedReplyIds.has(entry.id) ||
         (terminalIds.has(message.id) &&
@@ -1809,7 +2284,10 @@ function timelineRowEntries(
         entry.kind !== "work" || !workEntryHiddenByToolCallVisibility(entry.entry, visibility),
     );
   }
-  return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
+  return {
+    timelineEntries: withoutSubagentDelegationRows(settleSupersededReasoning(shown)),
+    hasDetails: shown.length < entries.length,
+  };
 }
 
 function deriveTimelineTurnFolds(
@@ -1825,7 +2303,7 @@ function deriveTimelineTurnFolds(
   >,
 ) {
   if (input.toolCallVisibility === "zen") return new Map<string, TurnFold>();
-  const timelineEntries = timelineRowEntries(input);
+  const { timelineEntries } = timelineRowEntries(input);
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
   const activeVisualResponseRunIds = deriveActiveVisualResponseRunIds({
@@ -1867,13 +2345,21 @@ export function deriveMessagesTimelineRows(
     localSummary?: "collapsed" | "expanded" | undefined;
     workspaceRoot?: string | undefined;
     transcriptView?: Exclude<TranscriptView, "summary"> | undefined;
-    awaitingUser?: boolean;
+    awaitingUser?: "approval" | "input" | null;
+    syncing?: boolean;
+    startingLabel?: string | null;
     hideThinkingOnly?: boolean;
+    showStepCount?: boolean;
     revealedMessageId?: MessageId | null;
   },
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
-  const timelineEntries = timelineRowEntries(input);
+  const standard = input.transcriptView === "standard";
+  const progress =
+    standard && input.isWorking && input.localSummary && !input.latestRun?.turnEnded
+      ? standardProgress(input, resolve)
+      : undefined;
+  const timelineEntries = progress?.timelineEntries ?? timelineRowEntries(input).timelineEntries;
   const embeddedResultRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
     if ((entry.kind === "html-render" || entry.kind === "mcp-app") && entry.runId !== null) {
@@ -1908,7 +2394,7 @@ export function deriveMessagesTimelineRows(
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
   const itemizedRunIds = itemizedFailedRunIds(timelineEntries, failedRunIds);
   const liveSubagentEntryIds = liveSubagentCardEntryIds(timelineEntries);
-  const retainedAssistantReplyIds = retainedAssistantReplyEntryIds(timelineEntries);
+  const retainedAssistantReplyIds = retainedAssistantReplyEntryIds(timelineEntries, standard);
   const supersededFoldsByAnchorEntryId = deriveSupersededAttemptFolds(
     timelineEntries,
     failedRunIds,
@@ -1920,19 +2406,17 @@ export function deriveMessagesTimelineRows(
   );
   const activeVisualResponseRunIds = deriveActiveVisualResponseRunIds({
     timelineEntries: timelineEntries,
-    unsettledRunId,
+    unsettledRunId:
+      standard && input.latestRun?.turnEnded && input.latestRun.runId === unsettledRunId
+        ? null
+        : unsettledRunId,
     isWorking: input.isWorking,
   });
   const runlessWorkActive = input.isWorking && input.runlessWorkActive === true;
   const foldsByAnchorEntryId =
-    input.toolCallVisibility === "zen" ||
-    (input.transcriptView &&
-      !timelineEntries.some(
-        (entry) => entry.kind === "work" && entry.entry.projectedItem?.item.deferredWork,
-      ))
+    input.toolCallVisibility === "zen"
       ? new Map<string, TurnFold>()
       : deriveTurnFolds({
-          deferredOnly: Boolean(input.transcriptView),
           timelineEntries: timelineEntries,
           terminalAssistantMessageIds,
           latestRun: input.latestRun ?? null,
@@ -1940,6 +2424,7 @@ export function deriveMessagesTimelineRows(
           runlessWorkActive,
           liveSubagentEntryIds,
           retainedAssistantReplyEntryIds: retainedAssistantReplyIds,
+          standard,
           resolve,
         });
   const timelineEntryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
@@ -2142,15 +2627,32 @@ export function deriveMessagesTimelineRows(
     endedRunId !== null &&
     timelineEntries.findLastIndex((entry) => timelineEntryRunId(entry) === endedRunId) >=
       activeTurnHeaderIndex;
+  const appendProgress = (detail: StandardProgressRow, id: string) => {
+    nextRows.push({
+      kind: "working",
+      id,
+      createdAt: detail.showTimer ? (progress?.startedAt ?? null) : null,
+      progress: detail,
+    });
+  };
   const appendWorkingRow = () => {
     if (
-      (input.transcriptView && !hasActiveCompaction) ||
+      (input.transcriptView && !input.localSummary && !hasActiveCompaction) ||
       compactionOnlyRunFinished ||
       zenAnswerLanded ||
       (input.localSummary && input.latestRun?.turnEnded)
     )
       return;
     if (runningCompactionRunId !== null && activeCompactionRunId === null) return;
+    if (progress && activeCompactionRunId === null) {
+      if (hasActiveCompaction) return;
+      if (progress.heading) {
+        appendProgress(progress.heading, "working-heading-row");
+      } else if (input.localSummary === "expanded" && progress.status) {
+        appendProgress(progress.status, "working-indicator-row");
+      }
+      return;
+    }
     nextRows.push({
       kind: "working",
       id: "working-indicator-row",
@@ -2320,8 +2822,11 @@ export function deriveMessagesTimelineRows(
     }
 
     if (timelineEntry.kind === "work") {
+      const isCustomTranscript = LOCAL_CUSTOM_DESKTOP || Boolean(input.transcriptView);
       const openSummary =
-        (input.localSummary === "expanded" && index >= activeTurnHeaderIndex) ||
+        (input.localSummary === "expanded" &&
+          index >= activeTurnHeaderIndex &&
+          (!input.transcriptView || input.transcriptView === "standard")) ||
         (LOCAL_CUSTOM_DESKTOP &&
           input.hideThinkingOnly &&
           index < activeTurnHeaderIndex &&
@@ -2331,14 +2836,15 @@ export function deriveMessagesTimelineRows(
         (input.transcriptView === "verbose" || (openSummary && !openTools)) &&
         !workEntryIsInActiveRun(timelineEntry.entry);
       if (
-        (input.transcriptView &&
-          (isBlockingActivity(timelineEntry.entry) ||
-            workEntryDisplayIndicatesToolFailure(timelineEntry.entry))) ||
+        (input.transcriptView && isBlockingActivity(timelineEntry.entry)) ||
         isPendingApproval(timelineEntry.entry) ||
-        (timelineEntry.entry.runId != null && itemizedRunIds.has(timelineEntry.entry.runId)) ||
+        (timelineEntry.entry.runId != null &&
+          itemizedRunIds.has(timelineEntry.entry.runId) &&
+          (!isCustomTranscript || !isToolAttempt(timelineEntry.entry))) ||
         (timelineEntry.entry.itemType === "error" &&
           timelineEntry.entry.toolLifecycleStatus === "failed") ||
-        timelineEntry.entry.tone === "error" ||
+        (timelineEntry.entry.tone === "error" &&
+          (!isCustomTranscript || !isToolAttempt(timelineEntry.entry))) ||
         timelineEntry.entry.sourceActivityKind === "runtime.error" ||
         timelineEntry.entry.itemType === "system_notice" ||
         timelineEntry.entry.itemType === "notification" ||
@@ -2365,7 +2871,6 @@ export function deriveMessagesTimelineRows(
           (openSummary && !isToolAttempt(nextEntry.entry)) ||
           (input.transcriptView &&
             (isBlockingActivity(nextEntry.entry) ||
-              workEntryDisplayIndicatesToolFailure(nextEntry.entry) ||
               (input.transcriptView !== "verbose" && isFileRead(timelineEntry.entry)
                 ? !isFileRead(nextEntry.entry)
                 : workEntryIsInActiveRun(nextEntry.entry) !==
@@ -2375,7 +2880,8 @@ export function deriveMessagesTimelineRows(
           nextEntry.entry.sourceActivityKind === "context-compaction" ||
           (nextEntry.entry.itemType === "error" &&
             nextEntry.entry.toolLifecycleStatus === "failed") ||
-          nextEntry.entry.tone === "error" ||
+          (nextEntry.entry.tone === "error" &&
+            (!isCustomTranscript || !isToolAttempt(nextEntry.entry))) ||
           nextEntry.entry.sourceActivityKind === "runtime.error" ||
           nextEntry.entry.itemType === "system_notice" ||
           nextEntry.entry.itemType === "notification" ||
@@ -2415,10 +2921,10 @@ export function deriveMessagesTimelineRows(
           : undefined;
         if (
           openTools ||
-          ((input.transcriptView === "standard" || input.transcriptView === "thinking") &&
+          (isCustomTranscript &&
             visibleGroupedEntries.length === 1 &&
             !activeInProgressToolEntries.length &&
-            (isFileRead(timelineEntry.entry) || timelineEntry.entry.command))
+            isToolAttempt(timelineEntry.entry))
         ) {
           const details = expandedWorkGroupRow(
             workGroupId(timelineEntry.id),
@@ -2704,6 +3210,15 @@ export function deriveMessagesTimelineRows(
     appendWorkingRow();
   }
   if (
+    progress?.status &&
+    !hasActiveCompaction &&
+    !compactionOnlyRunFinished &&
+    !setupOwnsWorkingSlot &&
+    (progress.heading || input.localSummary !== "expanded")
+  ) {
+    appendProgress(progress.status, "working-indicator-row");
+  }
+  if (
     input.isWorking &&
     input.latestRun?.turnEnded !== true &&
     !setupOwnsWorkingSlot &&
@@ -2940,6 +3455,17 @@ function replaceStreamingMessageRows(
   const replacements = new Map<ChatMessage, Extract<TimelineEntry, { kind: "message" }>>();
   const thoughts = new Map<string, WorkLogEntry>();
   const plans = new Map<string, ProposedPlan>();
+  const standardZh =
+    input.transcriptView === "standard"
+      ? isActiveLocaleZh() ||
+        promptIsChinese(
+          timelineEntries[
+            timelineEntries.findLastIndex(
+              (item) => timelineEntryStartsResponse(item) || timelineEntryIsSteer(item),
+            )
+          ],
+        )
+      : false;
   for (let index = 0; index < timelineEntries.length; index += 1) {
     const entry = timelineEntries[index]!;
     const previousEntry = previousEntries[index]!;
@@ -2954,6 +3480,16 @@ function replaceStreamingMessageRows(
     }
     if (entry.kind === "work" && previousEntry.kind === "work") {
       if (!isStreamingThoughtUpdate(previousEntry.entry, entry.entry)) return null;
+      // 标准视图仅在思考摘要标题发生变化时重建进度行，其余流式增量不触发重排。
+      if (input.transcriptView === "standard" && !entry.entry.projectedItem?.item.deferredWork) {
+        if (
+          latestThoughtHeadline(previousEntry.entry.detail, standardZh) !==
+          latestThoughtHeadline(entry.entry.detail, standardZh)
+        ) {
+          return null;
+        }
+        continue;
+      }
       thoughts.set(entry.id, entry.entry);
       continue;
     }
@@ -3089,22 +3625,31 @@ export function deriveMessagesTimelineRowsWithState(
 
 export function computeStableMessagesTimelineRows(
   rows: MessagesTimelineRow[],
-  previous: StableMessagesTimelineRowsState,
-): StableMessagesTimelineRowsState {
-  const next = new Map<string, MessagesTimelineRow>();
-  let anyChanged = rows.length !== previous.byId.size;
-
-  const result = rows.map((row, index) => {
-    const prevRow = previous.byId.get(row.id);
-    const nextRow = prevRow && isRowUnchanged(prevRow, row) ? prevRow : row;
-    next.set(row.id, nextRow);
-    if (!anyChanged && previous.result[index] !== nextRow) {
-      anyChanged = true;
+  previous: MessagesTimelineRow[],
+): MessagesTimelineRow[] {
+  if (previous.length === 0 || rows === previous) return rows;
+  // Streaming preserves row order. Only index the old rows when an insertion or move shifts IDs.
+  let byId: Map<string, MessagesTimelineRow> | undefined;
+  let result: MessagesTimelineRow[] | undefined;
+  let changed = rows.length !== previous.length;
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    const samePosition = previous[index];
+    if (samePosition === row) continue;
+    if (samePosition && samePosition.id !== row.id && !byId) {
+      byId = new Map();
+      for (const item of previous) byId.set(item.id, item);
     }
-    return nextRow;
-  });
-
-  return anyChanged ? { byId: next, result } : previous;
+    const candidate = byId ? byId.get(row.id) : samePosition;
+    const stable =
+      candidate && candidate !== row && isRowUnchanged(candidate, row) ? candidate : row;
+    if (stable !== samePosition) changed = true;
+    if (stable !== row) {
+      result ??= rows.slice();
+      result[index] = stable;
+    }
+  }
+  return changed ? (result ?? rows) : previous;
 }
 
 function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean {
@@ -3113,7 +3658,9 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
   switch (a.kind) {
     case "working":
       return (
-        a.createdAt === (b as typeof a).createdAt && a.compacting === (b as typeof a).compacting
+        a.createdAt === (b as typeof a).createdAt &&
+        a.compacting === (b as typeof a).compacting &&
+        shallow(a.progress, (b as typeof a).progress)
       );
     case "thinking": {
       const bt = b as typeof a;

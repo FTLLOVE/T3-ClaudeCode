@@ -98,6 +98,7 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
   }
 }
 
+declare const __T3CODE_LOCAL_CUSTOM__: boolean;
 const DAY_MS = 86_400_000;
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
@@ -2106,6 +2107,12 @@ const make = Effect.gen(function* () {
       requestSweep.pipe(
         Effect.andThen(worker.drain),
         Effect.repeat(Schedule.spaced("1 hour")),
+        // Keep the initial repository scan out of desktop startup. Explicit requests use the live worker.
+        Effect.delay(
+          typeof __T3CODE_LOCAL_CUSTOM__ !== "undefined" && __T3CODE_LOCAL_CUSTOM__
+            ? "30 seconds"
+            : "0 millis",
+        ),
         Effect.asVoid,
       ),
     );

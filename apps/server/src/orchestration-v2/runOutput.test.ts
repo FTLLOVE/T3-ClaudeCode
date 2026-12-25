@@ -33,7 +33,11 @@ it("applies the selected style only to conversational input", () => {
   assert.equal(withReplyStyle(full, "concise"), full);
   assert.match(
     withReplyStyle("Review", "concise"),
-    /^Review\n\n<reply_preference>.*only the conclusion/,
+    /^Review\n\n<reply_preference>.*same language as the user's message.*only the conclusion.*overrides default file-linking instructions/,
   );
   assert.include(withReplyStyle("Review", "detailed"), "in detail");
+  assert.match(
+    withReplyStyle("帮我检查一下", "concise"),
+    /^帮我检查一下\n\n<reply_preference>.*与用户当前提问相同的语言回复.*先给结论/,
+  );
 });

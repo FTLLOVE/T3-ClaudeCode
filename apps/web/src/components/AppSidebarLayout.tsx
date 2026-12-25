@@ -2,6 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { useGT, useLocale } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useRef,
   useState,
@@ -66,12 +68,8 @@ import {
   subscribeToLocalDesktopZoom,
 } from "../localCustom";
 import { isZhLocale } from "../localCustomI18n";
-import {
-  LocalCreateProjectDialogHost,
-  LocalProjectsWorkspace,
-  useLocalProjectsWorkspaceStore,
-} from "./sidebar/LocalProjectsWorkspace";
-import { LocalCcSwitchLogsDialogHost } from "./usage/LocalCcSwitchLogsDialog";
+import { useLocalProjectsWorkspaceStore } from "./sidebar/localProjectsWorkspaceStore";
+import { useLocalCcSwitchLogsDialogStore } from "./usage/localCcSwitchLogsDialogStore";
 import { getSidebarProjectSettingsKey } from "../sidebarProjectGrouping";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
@@ -89,6 +87,37 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
+
+const LocalProjectsWorkspace = lazy(() =>
+  import("./sidebar/LocalProjectsWorkspace").then((m) => ({ default: m.LocalProjectsWorkspace })),
+);
+const LocalCreateProjectDialog = lazy(() =>
+  import("./sidebar/LocalProjectsWorkspace").then((m) => ({ default: m.LocalCreateProjectDialog })),
+);
+const LocalCcSwitchLogsDialog = lazy(() => import("./usage/LocalCcSwitchLogsDialog"));
+
+function LocalDialogs() {
+  const project = useLocalProjectsWorkspaceStore((state) =>
+    state.createDialogOpen ? state.editingProjectKey : undefined,
+  );
+  const logs = useLocalCcSwitchLogsDialogStore((state) =>
+    state.open ? state.initialAppType : undefined,
+  );
+  return (
+    <>
+      {project !== undefined && (
+        <Suspense fallback={null}>
+          <LocalCreateProjectDialog key={project ?? "new"} editingProjectKey={project} />
+        </Suspense>
+      )}
+      {logs !== undefined && (
+        <Suspense fallback={null}>
+          <LocalCcSwitchLogsDialog key={logs} initialAppType={logs} />
+        </Suspense>
+      )}
+    </>
+  );
+}
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 
@@ -481,10 +510,7 @@ export function AppSidebarLayout({
   );
   const [brandWidth, setBrandWidth] = useState(0);
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth);
-  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(
-    viewportWidth,
-    sidebarMinimumWidth,
-  );
+  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
   // Persist widths at 100% zoom, while the rail receives coordinates in page pixels.
   const saveSidebarWidth = (pageWidth: number) => {
     const width = Math.round(pageWidth * zoomFactor);
@@ -529,6 +555,7 @@ export function AppSidebarLayout({
   const localProjectsOpen = useLocalProjectsWorkspaceStore((state) => state.open);
   const closeLocalProjects = useLocalProjectsWorkspaceStore((state) => state.closeWorkspace);
   const prevPathnameRef = useRef(pathname);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the local projects workspace overlay when router navigation changes pathname
   useEffect(() => {
     if (prevPathnameRef.current !== pathname) {
       prevPathnameRef.current = pathname;
@@ -582,39 +609,38 @@ export function AppSidebarLayout({
         ) : null}
         {showLocalProjectsWorkspace ? (
           <>
-            <LocalProjectsWorkspace
-              onOpenThread={(environmentId, threadId) => {
-                closeLocalProjects();
-                void router.navigate({
-                  to: "/$environmentId/$threadId",
-                  params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId as never)),
-                });
-              }}
-              onOpenProjectSettings={(group) => {
-                closeLocalProjects();
-                void router.navigate({
-                  to: "/projects/$projectKey",
-                  params: {
-                    projectKey: getSidebarProjectSettingsKey(
-                      group,
-                      projectGroupingSettings,
-                      projects,
+            <Suspense fallback={null}>
+              <LocalProjectsWorkspace
+                onOpenThread={(environmentId, threadId) => {
+                  closeLocalProjects();
+                  void router.navigate({
+                    to: "/$environmentId/$threadId",
+                    params: buildThreadRouteParams(
+                      scopeThreadRef(environmentId, threadId as never),
                     ),
-                  },
-                });
-              }}
-            />
+                  });
+                }}
+                onOpenProjectSettings={(group) => {
+                  closeLocalProjects();
+                  void router.navigate({
+                    to: "/projects/$projectKey",
+                    params: {
+                      projectKey: getSidebarProjectSettingsKey(
+                        group,
+                        projectGroupingSettings,
+                        projects,
+                      ),
+                    },
+                  });
+                }}
+              />
+            </Suspense>
             <div className="hidden">{children}</div>
           </>
         ) : (
           children
         )}
-        {LOCAL_CUSTOM_DESKTOP ? (
-          <>
-            <LocalCreateProjectDialogHost />
-            <LocalCcSwitchLogsDialogHost />
-          </>
-        ) : null}
+        {LOCAL_CUSTOM_DESKTOP ? <LocalDialogs /> : null}
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}

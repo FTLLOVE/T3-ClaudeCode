@@ -9,7 +9,7 @@ import { Badge } from "../ui/badge";
 import { Kbd } from "../ui/kbd";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
-import { isZhLocale, localizeQuotaWindowLabel } from "../../localCustomI18n";
+import { desktopText, isZhLocale, localizeQuotaWindowLabel } from "../../localCustomI18n";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 
@@ -61,6 +61,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
       )}
     >
       <ProviderInstanceIcon
+        instanceId={props.instanceId}
         driverKind={props.driverKind}
         displayName={props.providerDisplayName}
         accentColor={props.providerAccentColor}
@@ -119,26 +120,32 @@ export const ModelListRow = memo(function ModelListRow(props: {
       </div>
 
       {props.speedSummary ? (
-        <span
-          data-local-model-picker-speed
-          className="shrink-0 text-[11px] text-muted-foreground/80 tabular-nums"
-          title={
-            isZh
-              ? "今日实测输出均速与首字延迟 (CC Switch)"
-              : "Today's measured output speed & TTFT (CC Switch)"
-          }
-        >
-          {props.speedSummary}
-        </span>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span
+                data-local-model-picker-speed
+                className="shrink-0 text-2xs text-muted-foreground/80 tabular-nums"
+              />
+            }
+          >
+            {props.speedSummary}
+          </TooltipTrigger>
+          <TooltipPopup>
+            {desktopText(isZh, "Today's measured output speed & TTFT (CC Switch)")}
+          </TooltipPopup>
+        </Tooltip>
       ) : null}
 
       {props.quota ? (
-        <span
-          className="shrink-0 text-muted-foreground text-xs tabular-nums"
-          title={localizeQuotaWindowLabel(props.quota.label, isZh)}
-        >
-          {isZh ? `剩余 ${props.quota.remaining}%` : `${props.quota.remaining}% left`}
-        </span>
+        <Tooltip>
+          <TooltipTrigger
+            render={<span className="shrink-0 text-muted-foreground text-xs tabular-nums" />}
+          >
+            {desktopText(isZh, "{value}% left", props.quota.remaining)}
+          </TooltipTrigger>
+          <TooltipPopup>{localizeQuotaWindowLabel(props.quota.label, isZh)}</TooltipPopup>
+        </Tooltip>
       ) : null}
 
       <div className="flex shrink-0 items-center gap-1.5">

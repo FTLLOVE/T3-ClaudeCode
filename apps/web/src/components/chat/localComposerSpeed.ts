@@ -141,6 +141,10 @@ interface PerTurnTiming {
   readonly isRunning: boolean;
 }
 
+function hasOutputCount(turn: SpeedTurnInput) {
+  return (turn.turnTokenUsage?.outputTokens ?? turn.tokenUsage?.outputTokens ?? 0) > 0;
+}
+
 function analyzeTurn(
   turn: SpeedTurnInput,
   items: ReadonlyArray<SpeedTurnItemInput>,
@@ -156,14 +160,12 @@ function analyzeTurn(
   const inputTokens = turn.turnTokenUsage?.inputTokens ?? turn.tokenUsage?.inputTokens ?? null;
   const reasoningTokens =
     turn.turnTokenUsage?.reasoningTokens ?? turn.tokenUsage?.reasoningOutputTokens ?? null;
-  const usageUnavailable =
-    turn.turnTokenUsage?.usageStatus === "unavailable" && rawOutputTokens === null;
-  const outputTokens = usageUnavailable ? null : rawOutputTokens;
+  const outputTokens = hasOutputCount(turn) ? rawOutputTokens : null;
   const isRunning = turn.status === "running" || turn.status === "pending";
   const isPartial =
     isRunning ||
     turn.turnTokenUsage?.usageStatus === "partial" ||
-    (turn.status !== "completed" && outputTokens !== null);
+    (turn.status !== "completed" && rawOutputTokens !== null);
 
   let earliestModelStartMs: number | null = null;
   let latestItemEndMs: number | null = null;
@@ -171,11 +173,10 @@ function analyzeTurn(
   let estimatedTokensSum = 0;
 
   for (const item of items) {
-    if (item.providerTurnId !== turn.id) continue;
     const itemStartMs = toEpochMs(item.startedAt);
     const itemEndMs = toEpochMs(item.completedAt);
 
-    if (item.type === "assistant_message" || item.type === "reasoning") {
+    if (outputTokens === null && (item.type === "assistant_message" || item.type === "reasoning")) {
       const text = (item.messageId ? messageTextById.get(item.messageId) : undefined) ?? item.text;
       if (text) estimatedTokensSum += estimateOutputTokensFromText(text);
     }
@@ -237,7 +238,7 @@ function analyzeTurn(
     ttftMs,
     activeGenMs,
     excludedToolMs,
-    outputTokens: outputTokens !== null && outputTokens > 0 ? outputTokens : null,
+    outputTokens,
     estimatedOutputTokens: estimatedTokensSum > 0 ? estimatedTokensSum : null,
     inputTokens,
     reasoningTokens,
@@ -267,14 +268,22 @@ export function deriveLocalComposerTurnSpeed(
 
   if (candidates.length === 0) return null;
 
+  // Live statistics run repeatedly. Index each item once, and skip text estimates for metered turns.
+  const itemsByTurn = new Map<SpeedTurnItemInput["providerTurnId"], SpeedTurnItemInput[]>();
+  for (const item of turnItems) {
+    const bucket = itemsByTurn.get(item.providerTurnId);
+    if (bucket) bucket.push(item);
+    else itemsByTurn.set(item.providerTurnId, [item]);
+  }
   const messageTextById = new Map<string, string>();
-  for (const msg of messages) {
-    if (msg.role === "assistant" && msg.text) {
-      messageTextById.set(msg.id, msg.text);
+  if (candidates.some((turn) => !hasOutputCount(turn))) {
+    for (const msg of messages) {
+      if (msg.role === "assistant" && msg.text) messageTextById.set(msg.id, msg.text);
     }
   }
-
-  const analyzed = candidates.map((turn) => analyzeTurn(turn, turnItems, messageTextById, nowMs));
+  const analyzed = candidates.map((turn) =>
+    analyzeTurn(turn, itemsByTurn.get(turn.id) ?? [], messageTextById, nowMs),
+  );
 
   // Latest turn that has any timing/usage signal (holds previous turn while a new run hasn't emitted yet)
   let latest: PerTurnTiming | null = null;

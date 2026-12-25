@@ -2,12 +2,13 @@ import { T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ChevronsUpDownIcon, ChevronsDownUpIcon } from "lucide-react";
 import { useRef, use, useState, type ComponentProps } from "react";
 import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
-import { useIsZhLocale } from "../../localCustomI18n";
+import { desktopText, useIsZhLocale } from "../../localCustomI18n";
 import { MarkdownFindContext } from "./markdownFindContext";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import {
   serializeTableElementToCsv,
+  serializeTableForSpreadsheet,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
 } from "../../markdown-clipboard";
@@ -20,6 +21,7 @@ import { reportMarkdownActionFailure, type TableCopyFormat } from "./markdownAct
 const TABLE_COPY_SERIALIZERS: Record<TableCopyFormat, (table: Element) => string> = {
   markdown: serializeTableElementToMarkdown,
   csv: serializeTableElementToCsv,
+  spreadsheet: serializeTableForSpreadsheet,
   html: serializeTableElementToHtml,
 };
 
@@ -55,6 +57,21 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
       format === "html" ? { "text/html": `<meta charset="utf-8">${text}` } : undefined,
       { requireHtml: format === "html" },
     );
+  };
+
+  const handleDownloadCsv = () => {
+    const table = containerRef.current?.querySelector("table");
+    if (!table) return;
+    const csv = serializeTableElementToCsv(table);
+    const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `table-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -106,6 +123,14 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
             <TooltipPopup side="top">{copyLabel}</TooltipPopup>
           </Tooltip>
           <MenuPopup align="end">
+            {LOCAL_CUSTOM_DESKTOP && (
+              <>
+                <MenuItem onClick={() => handleCopy("spreadsheet")}>
+                  {desktopText(isZh, "Copy for spreadsheet")}
+                </MenuItem>
+                <MenuItem onClick={handleDownloadCsv}>{desktopText(isZh, "Download CSV")}</MenuItem>
+              </>
+            )}
             <MenuItem onClick={() => handleCopy("markdown")}>
               <T>Copy as Markdown</T>
             </MenuItem>

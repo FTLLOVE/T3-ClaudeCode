@@ -38,6 +38,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
       <RightPanelTabs
         {...tabs}
         mode="inline"
+        allowCompact={LOCAL_CUSTOM_DESKTOP}
         maximized={maximized}
         inlineSize={inlineSize}
         {...(maximized ? { layoutControls } : {})}

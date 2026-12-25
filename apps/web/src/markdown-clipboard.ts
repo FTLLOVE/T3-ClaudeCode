@@ -452,6 +452,14 @@ function csvCell(value: string): string {
 }
 
 export function serializeTableElementToCsv(table: Element): string {
+  return delimitedTable(table, ",");
+}
+
+export function serializeTableForSpreadsheet(table: Element): string {
+  return delimitedTable(table, "\t");
+}
+
+function delimitedTable(table: Element, separator: "," | "\t"): string {
   const rows = [...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr, :scope > tr")];
   const lines: string[] = [];
   for (const row of rows) {
@@ -459,7 +467,13 @@ export function serializeTableElementToCsv(table: Element): string {
       (cell) => cell.tagName === "TH" || cell.tagName === "TD",
     );
     if (cells.length === 0) continue;
-    lines.push(cells.map((cell) => csvCell(csvCellText(cell))).join(","));
+    const values = cells.map((cell) => {
+      if (separator === ",") return csvCell(csvCellText(cell));
+      const value = csvCellText(cell).replace(/\s+/g, " ").trim();
+      // Spreadsheet applications interpret these prefixes as formulas on paste.
+      return /^[=+@＝＋＠－-]/u.test(value) ? "'" + value : value;
+    });
+    lines.push(values.join(separator));
   }
   return lines.join("\n");
 }

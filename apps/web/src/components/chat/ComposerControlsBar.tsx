@@ -31,7 +31,7 @@ import {
   describeComposerEffort,
 } from "./ComposerModelEffort";
 import { LocalClaudeModelPicker } from "./LocalClaudeModelPicker";
-import { LocalExecutionModeChip } from "./LocalExecutionModeControl";
+import { LocalExecutionModeChip, type LocalCommandActions } from "./LocalExecutionModeControl";
 import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
@@ -45,6 +45,7 @@ import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 const MODEL_TRIGGER_STATES = "data-popup-open:bg-accent data-popup-open:text-foreground";
 
 export function ComposerControlsBar(props: {
+  localCommands?: LocalCommandActions | undefined;
   environmentId: EnvironmentId;
   workspaceCwd: string | null;
   routeKind: ChatComposerProps["routeKind"];
@@ -313,6 +314,7 @@ export function ComposerControlsBar(props: {
     <>
       {showLocalExecutionModeChip && handleInteractionModeChange ? (
         <LocalExecutionModeChip
+          actions={props.localCommands}
           interactionMode={interactionMode}
           runtimeMode={compatibleRuntimeMode}
           runtimeModeOptions={compatibleRuntimeModeOptions}

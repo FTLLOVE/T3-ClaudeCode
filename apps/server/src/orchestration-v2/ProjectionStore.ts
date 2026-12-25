@@ -1,5 +1,9 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
-import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
+import {
+  applyOrchestrationV2ThreadVisit,
+  isProviderNativeSubagentThread,
+  pendingGuestMessageCount,
+} from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Stream from "effect/Stream";
@@ -1255,6 +1259,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
   >;
 
 type ShellThreadRow = {
+  readonly subagent_root_json: string | null;
   readonly thread_id: string;
   readonly payload_json: string;
   readonly forked_from_run_source_thread_id: string | null;
@@ -1858,6 +1863,12 @@ function summarizeTodoProgress(item: OrchestrationV2TurnItem | null | undefined)
   };
 }
 
+function subagentRootFields(node: OrchestrationV2ExecutionNode | undefined) {
+  if (!node) return {};
+  const { id, status, startedAt, completedAt } = node;
+  return { subagentRoot: { id, status, startedAt, completedAt } };
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -1982,6 +1993,11 @@ export function threadShellFromProjection(
     ...(projection.thread.delegatedFrom === undefined
       ? {}
       : { delegatedFrom: projection.thread.delegatedFrom }),
+    ...(isProviderNativeSubagentThread(projection.thread)
+      ? subagentRootFields(
+          projection.nodes.findLast((node) => node.runId === null && node.kind === "root_turn"),
+        )
+      : {}),
     latestRunId: latestRun?.id ?? null,
     latestRunRequestedAt: latestRun?.requestedAt ?? null,
     latestRunStartedAt: latestRun?.startedAt ?? null,
@@ -2124,6 +2140,7 @@ function isActivityRunForShell(
 }
 
 type ShellThreadState = {
+  readonly subagentRoot?: OrchestrationV2ThreadShell["subagentRoot"];
   readonly thread: OrchestrationV2ThreadProjection["thread"];
   readonly latestRunId: RunId | null;
   readonly latestRunStatus: OrchestrationV2ShellThreadStatus;
@@ -2298,6 +2315,7 @@ function shellFromState(input: {
     ...(input.state.thread.delegatedFrom === undefined
       ? {}
       : { delegatedFrom: input.state.thread.delegatedFrom }),
+    ...(input.state.subagentRoot ? { subagentRoot: input.state.subagentRoot } : {}),
     latestRunId: input.state.latestRunId,
     latestRunRequestedAt: input.state.latestRunRequestedAt,
     latestRunStartedAt: input.state.latestRunStartedAt,
@@ -8424,6 +8442,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   THEN json_extract(t.payload_json, '$.forkedFrom.threadId')
                 ELSE NULL
               END AS forked_from_run_source_thread_id,
+              CASE WHEN json_extract(t.payload_json, '$.creationSource') = 'provider'
+                     AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                THEN (
+                  SELECT root.payload_json FROM orchestration_v2_projection_nodes root
+                  WHERE root.thread_id = t.thread_id AND root.run_id IS NULL AND root.kind = 'root_turn'
+                  ORDER BY COALESCE(root.started_at, '') DESC, root.node_id DESC LIMIT 1
+                )
+              END AS subagent_root_json,
               presented.run_id AS latest_run_id,
               presented.status AS latest_run_status,
               presented.requested_at AS latest_run_requested_at,
@@ -8565,15 +8591,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND plan.status = 'active'
               ) AS has_actionable_proposed_plan,
               (
-                SELECT item.payload_json
-                FROM orchestration_v2_projection_turn_items item
+                SELECT todo.payload_json
+                FROM orchestration_v2_projection_turn_items todo
                 LEFT JOIN orchestration_v2_projection_plans plan
-                  ON plan.plan_id = json_extract(item.payload_json, '$.planId')
-                WHERE item.thread_id = t.thread_id
-                  AND item.run_id = presented.run_id
-                  AND item.type = 'todo_list'
+                  ON plan.plan_id = json_extract(todo.payload_json, '$.planId')
+                WHERE todo.thread_id = t.thread_id
+                  AND todo.run_id = presented.run_id
+                  AND todo.type = 'todo_list'
                   AND (plan.status IS NULL OR plan.status <> 'superseded')
-                ORDER BY item.ordinal DESC, item.turn_item_id DESC
+                ORDER BY todo.ordinal DESC, todo.turn_item_id DESC
                 LIMIT 1
               ) AS latest_todo_item_payload_json
             FROM orchestration_v2_projection_threads t
@@ -9198,6 +9224,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ];
         return {
           thread,
+          ...(row.subagent_root_json
+            ? subagentRootFields(yield* decodeNodePayload(row.subagent_root_json))
+            : {}),
           latestRunId,
           latestRunStatus,
           latestRunRequestedAt,

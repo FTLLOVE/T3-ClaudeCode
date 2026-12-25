@@ -53,9 +53,9 @@ export function useReviewFilePatches({
   const automaticPaths = files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path);
   const [requested, setRequested] = useState(() => ({ scope, paths: automaticPaths }));
   const previousPaths = requested.scope === scope ? requested.paths : [];
-  const paths = [...new Set([...previousPaths, ...automaticPaths])];
-  if (requested.scope !== scope || paths.length !== previousPaths.length) {
-    setRequested({ scope, paths });
+  const paths = new Set([...previousPaths, ...automaticPaths]);
+  if (requested.scope !== scope || paths.size !== previousPaths.length) {
+    setRequested({ scope, paths: [...paths] });
   }
   const queries = reviewFileQueries({
     environmentId,
@@ -65,16 +65,16 @@ export function useReviewFilePatches({
     ignoreWhitespace,
     previewInput,
     scope,
-    requested,
+    files,
+    paths,
   });
   const queriedPatchesAtom = reviewPatchesAtom(
     JSON.stringify([theme, queries.map(({ index, target }) => [index, target])]),
   );
   const patches = useAtomValue(queriedPatchesAtom);
   const retry = useStableCallback((path: string) => {
-    const files = sortedReviewFiles(source);
-    const query = queries.find(({ index }) => files[index]?.path === path)?.query;
-    if (query) registry.refresh(query);
+    const target = queries.find(({ index }) => files[index]?.path === path)?.target;
+    if (target) registry.refresh(reviewEnvironment.diffFilePatch(target));
   });
   const pendingIndex = files.findIndex((_, index) => {
     const patch = patches.get(index);
@@ -170,7 +170,8 @@ function reviewFileQueries({
   ignoreWhitespace,
   previewInput,
   scope,
-  requested,
+  files,
+  paths,
 }: {
   environmentId: EnvironmentId | undefined;
   cwd: string | undefined;
@@ -179,13 +180,9 @@ function reviewFileQueries({
   ignoreWhitespace: boolean;
   previewInput: ReviewDiffPreviewInput | undefined;
   scope: string;
-  requested: { scope: string; paths: string[] };
+  files: ReturnType<typeof sortedReviewFiles>;
+  paths: ReadonlySet<string>;
 }) {
-  const files = sortedReviewFiles(source);
-  const paths = new Set([
-    ...files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path),
-    ...(requested.scope === scope ? requested.paths : []),
-  ]);
   const queries =
     !environmentId || !cwd || !source
       ? []
@@ -212,7 +209,7 @@ function reviewFileQueries({
                 },
               },
             };
-            return { index, target, query: reviewEnvironment.diffFilePatch(target) };
+            return { index, target };
           });
   return queries;
 }

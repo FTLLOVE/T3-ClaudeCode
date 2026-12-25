@@ -18,6 +18,8 @@ import {
 } from "../Icons";
 
 import { cn } from "~/lib/utils";
+// DeepSeek 官方 DeepSeek-LLM 仓库 images/logo.svg 中的鲸鱼标志。
+import deepSeekIconUrl from "~/assets/deepseek.svg";
 // Factory's product mark from its official Zed extension.
 import factoryDroidIconUrl from "~/assets/factory-droid.svg";
 import { providerClients } from "../settings/providerDriverMeta";
@@ -141,7 +143,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       style={accentStyle}
       data-provider-accent-color={accentColor}
     >
-      {isAcpAntigravity ? (
+      {props.driverKind === "opencode" && props.instanceId === "opencode_deepseek" ? (
+        <img
+          src={deepSeekIconUrl}
+          alt=""
+          className={cn("size-5 shrink-0 object-contain", iconClassName)}
+        />
+      ) : isAcpAntigravity ? (
         <AntigravityIcon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
       ) : isAcpFactory ? (
         <img

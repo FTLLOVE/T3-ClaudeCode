@@ -20,12 +20,37 @@ import type {
 import { KiroDriver, type KiroDriverEnv } from "@t3tools/provider-kiro/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient } from "effect/http";
 import type * as Undici from "undici";
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
 
 const requireExternal = NodeModule.createRequire(import.meta.url);
 declare const __T3CODE_LOCAL_CUSTOM__: boolean;
+
+const localCustom = typeof __T3CODE_LOCAL_CUSTOM__ !== "undefined" && __T3CODE_LOCAL_CUSTOM__;
+
+const localOpenCodeDriver = {
+  ...OpenCodeDriver,
+  create: Effect.fn("createLocalOpenCodeDriver")(function* (
+    input: Parameters<typeof OpenCodeDriver.create>[0],
+  ) {
+    // DeepSeek 单独使用 v2，保留普通 OpenCode 和用户手动指定的运行环境。
+    if (
+      input.instanceId === "opencode_deepseek" &&
+      input.config.binaryPath === "opencode" &&
+      !input.config.serverUrl &&
+      (yield* HostProcess.Platform) === "darwin"
+    ) {
+      const binaryPath = `${yield* HostProcess.HomeDirectory}/.t3/tools/opencode-v2/bin/opencode`;
+      const fs = yield* FileSystem.FileSystem;
+      if (yield* fs.exists(binaryPath).pipe(Effect.orDie)) {
+        return yield* OpenCodeDriver.create({ ...input, config: { ...input.config, binaryPath } });
+      }
+    }
+    return yield* OpenCodeDriver.create(input);
+  }),
+};
 
 const localAgyDriver = {
   ...AcpRegistryDriver,
@@ -91,14 +116,12 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   CursorDriver,
   GrokDriver,
   FxDriver,
-  OpenCodeDriver,
+  localCustom ? localOpenCodeDriver : OpenCodeDriver,
   AntigravityDriver,
   KiroDriver,
   PiDriver,
   MuseDriver,
-  typeof __T3CODE_LOCAL_CUSTOM__ !== "undefined" && __T3CODE_LOCAL_CUSTOM__
-    ? localAgyDriver
-    : AcpRegistryDriver,
+  localCustom ? localAgyDriver : AcpRegistryDriver,
 ];
 
 export type BuiltInUsageReadersEnv =

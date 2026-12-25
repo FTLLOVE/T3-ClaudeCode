@@ -3,19 +3,12 @@ import { MessageId, type RunId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { memo, use, useState } from "react";
+import { lazy, memo, Suspense, use, useEffect, useEffectEvent, useState } from "react";
 import { type ChatMessage, type TurnDiffSummary } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
 import { useIsZhLocale } from "../../localCustomI18n";
-import {
-  Dialog,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-  DialogTrigger,
-} from "../ui/dialog";
+import { Dialog, DialogTrigger } from "../ui/dialog";
 import { BookOpenIcon, GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
@@ -39,7 +32,10 @@ import {
 } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
-import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
+import {
+  advanceSmoothStreamLength,
+  resolveAssistantMessageCopyState,
+} from "./MessagesTimeline.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { useUiStateStore } from "~/uiStateStore";
@@ -53,6 +49,71 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { vcsEnvironment } from "../../state/vcs";
 
 const NO_VCS_STATUS = Atom.make(AsyncResult.initial());
+const SMOOTH_STREAM_TICK_MS = 28;
+
+function useSmoothStreamingText(text: string, isStreaming: boolean): string {
+  const [revealed, setRevealed] = useState(() => ({
+    length: LOCAL_CUSTOM_DESKTOP && isStreaming && text.length <= 600 ? 0 : text.length,
+    streaming: isStreaming,
+  }));
+
+  let currentLength = revealed.length;
+  if (!LOCAL_CUSTOM_DESKTOP || !isStreaming) {
+    currentLength = text.length;
+  } else if (!revealed.streaming || text.length < revealed.length) {
+    currentLength = text.length;
+  }
+
+  const needsCatchUp = LOCAL_CUSTOM_DESKTOP && isStreaming && currentLength < text.length;
+  const stepReveal = useEffectEvent(() => {
+    setRevealed((previous) => {
+      const base = previous.streaming ? Math.min(previous.length, text.length) : text.length;
+      const next = advanceSmoothStreamLength(base, text.length, text);
+      if (next === previous.length && previous.streaming) return previous;
+      return { length: next, streaming: true };
+    });
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives an adaptive rAF reveal loop while streamed text is catching up to newly arrived chunks
+  useEffect(() => {
+    if (!needsCatchUp) return;
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return;
+    }
+    let frameId = 0;
+    let lastTick = 0;
+    const step = (now: number) => {
+      if (lastTick === 0 || now - lastTick >= SMOOTH_STREAM_TICK_MS) {
+        lastTick = now;
+        stepReveal();
+      }
+      frameId = requestAnimationFrame(step);
+    };
+    frameId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frameId);
+  }, [needsCatchUp]);
+
+  if (!LOCAL_CUSTOM_DESKTOP || !isStreaming) {
+    if (revealed.streaming || revealed.length !== text.length) {
+      setRevealed({ length: text.length, streaming: false });
+    }
+    return text;
+  }
+  if (!revealed.streaming || text.length < revealed.length) {
+    setRevealed({ length: text.length, streaming: true });
+    return text;
+  }
+  if (
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    return text;
+  }
+  return currentLength >= text.length ? text : text.slice(0, currentLength);
+}
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -62,7 +123,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     row.message.streaming ? ctx.threadRef : null,
     row.projectedItem?.item.id,
   );
-  const text = liveText ?? row.message.text;
+  const rawText = liveText ?? row.message.text;
+  const text = useSmoothStreamingText(rawText, Boolean(row.message.streaming));
   const messageText =
     text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
 
@@ -265,10 +327,11 @@ function AssistantMessageMeta({
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
       />
-      {LOCAL_CUSTOM_DESKTOP &&
-      !message.streaming &&
-      (message.text.length >= 600 || message.text.split("\n", 13).length > 12) ? (
-        <LocalResponseReader message={message} />
+      {LOCAL_CUSTOM_DESKTOP && !message.streaming && message.text ? (
+        <LocalResponseReader
+          key={JSON.stringify([ctx.routeThreadKey, message.id])}
+          message={message}
+        />
       ) : null}
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
@@ -296,31 +359,23 @@ function AssistantMessageMeta({
   );
 }
 
+const ResponseReader = lazy(() => import("./LocalResponseReader"));
+
 function LocalResponseReader({ message }: { message: ChatMessage }) {
-  const ctx = use(TimelineRowCtx);
   const title = useIsZhLocale() ? "阅读回复" : "Read response";
+  const [open, setOpen] = useState(false);
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
         render={<Button variant="ghost-muted" size="xs" aria-label={title} title={title} />}
       >
         <BookOpenIcon className="size-3" />
       </DialogTrigger>
-      <DialogPopup className="max-w-[min(54rem,94vw)]" bottomStickOnMobile={false}>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-        </DialogHeader>
-        <DialogPanel>
-          <ChatMarkdown
-            text={message.text}
-            renderInsights
-            cwd={ctx.markdownCwd}
-            threadRef={ctx.threadRef ?? undefined}
-            skills={ctx.skills}
-            lineBreaks={shouldPreserveAssistantLineBreaks(message.text)}
-          />
-        </DialogPanel>
-      </DialogPopup>
+      {open && (
+        <Suspense fallback={null}>
+          <ResponseReader key={message.id} message={message} onClose={() => setOpen(false)} />
+        </Suspense>
+      )}
     </Dialog>
   );
 }

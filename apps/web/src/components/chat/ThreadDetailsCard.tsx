@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { createPortal } from "react-dom";
-import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
+import { LOCAL_CUSTOM_DESKTOP, readLocalDesktopZoomFactor } from "../../localCustom";
 import { ScrollArea } from "../ui/scroll-area";
 import { Button } from "../ui/button";
 import { cn } from "../../lib/utils";
@@ -73,7 +73,10 @@ export function ThreadDetailsCard({
   const contentHeights =
     measurements.key === measurementKey ? measurements.heights : { full: 0, compact: 0 };
   const height = placement?.height ?? Math.max(0, (canvas?.container.height ?? 0) - 52);
-  const density = docked ? "full" : resolveThreadDetailsCardDensity(height, contentHeights);
+  // 浮层内容已抵消页面缩放，密度判断也要使用同一尺度。
+  const density = docked
+    ? "full"
+    : resolveThreadDetailsCardDensity(height * readLocalDesktopZoomFactor(), contentHeights);
   const measureDetailsCard = canvas?.measureDetailsCard;
   const cardWidth = preferredPlacement?.width;
   // The mode derives from canvas measurements, the preview frame and the

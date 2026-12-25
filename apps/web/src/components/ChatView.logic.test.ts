@@ -17,6 +17,7 @@ import {
   withMessageContext,
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
+  extractProactiveDocumentPath,
   resolveProactiveTurnDiffAction,
 } from "./ChatView.logic";
 import {
@@ -1750,5 +1751,94 @@ describe("resolveThreadErrorBanner", () => {
     },
   ])("$name", ({ input, expected }) => {
     expect(resolveThreadErrorBanner(input)).toEqual(expected);
+  });
+});
+
+describe("extractProactiveDocumentPath", () => {
+  it("extracts spreadsheet and Word paths from work changedFiles and markdown file links", () => {
+    const runId = RunId.make("run-doc-1");
+    expect(
+      extractProactiveDocumentPath({
+        runId,
+        workspaceRoot: "/repo/demo",
+        timelineEntries: [
+          {
+            id: "work-1",
+            kind: "work",
+            createdAt: "2026-12-24T18:00:00.000Z",
+            entry: {
+              id: "work-1",
+              runId,
+              createdAt: "2026-12-24T18:00:00.000Z",
+              label: "Write spreadsheet",
+              tone: "tool",
+              changedFiles: ["/repo/demo/reports/检查清单.xlsx"],
+            },
+          },
+        ],
+      }),
+    ).toBe("reports/检查清单.xlsx");
+
+    expect(
+      extractProactiveDocumentPath({
+        runId,
+        workspaceRoot: "/repo/demo",
+        timelineEntries: [
+          {
+            id: "msg-1",
+            kind: "message",
+            createdAt: "2026-12-24T18:00:02.000Z",
+            message: {
+              id: MessageId.make("msg-1"),
+              role: "assistant",
+              text: "已生成 Word 报告：[方案.docx](file:///repo/demo/docs/%E6%96%B9%E6%A1%88.docx)",
+              createdAt: "2026-12-24T18:00:02.000Z",
+              updatedAt: "2026-12-24T18:00:02.000Z",
+              streaming: false,
+              runId,
+            },
+          },
+        ],
+      }),
+    ).toBe("docs/方案.docx");
+  });
+
+  it("ignores regular code files, external URLs, and paths outside workspace", () => {
+    const runId = RunId.make("run-doc-2");
+    expect(
+      extractProactiveDocumentPath({
+        runId,
+        workspaceRoot: "/repo/demo",
+        timelineEntries: [
+          {
+            id: "work-code",
+            kind: "work",
+            createdAt: "2026-12-24T18:00:00.000Z",
+            entry: {
+              id: "work-code",
+              runId,
+              createdAt: "2026-12-24T18:00:00.000Z",
+              label: "Edit code",
+              tone: "tool",
+              changedFiles: ["src/App.tsx", "/other/place/report.xlsx"],
+            },
+          },
+          {
+            id: "msg-ext",
+            kind: "message",
+            createdAt: "2026-12-24T18:00:01.000Z",
+            message: {
+              id: MessageId.make("msg-ext"),
+              role: "assistant",
+              text: "参考 [在线表](https://example.com/a.xlsx)",
+              createdAt: "2026-12-24T18:00:01.000Z",
+              updatedAt: "2026-12-24T18:00:01.000Z",
+              streaming: false,
+              runId,
+            },
+          },
+        ],
+      }),
+    ).toBeNull();
   });
 });

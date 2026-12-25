@@ -27,7 +27,12 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
-import { LOCAL_CUSTOM_DESKTOP, useLocalTranscriptView, type TranscriptView } from "~/localCustom";
+import {
+  LOCAL_CUSTOM_DESKTOP,
+  transcriptViews,
+  useLocalTranscriptView,
+  type TranscriptView,
+} from "~/localCustom";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { useAtomValue } from "@effect/atom-react";
@@ -216,7 +221,7 @@ export const ChatHeader = memo(function ChatHeader({
     );
   };
   const cycleView = useEffectEvent(() => {
-    setView(view === "standard" ? "thinking" : view === "thinking" ? "verbose" : "standard");
+    setView(transcriptViews[(transcriptViews.indexOf(view) + 1) % transcriptViews.length]!);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 仅会话页监听视图快捷键，离开时释放。
   useEffect(() => {

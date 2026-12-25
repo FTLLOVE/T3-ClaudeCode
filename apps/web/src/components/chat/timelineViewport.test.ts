@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  createUpwardWheelGate,
   FOLLOWING,
   initialTimelineFollow,
   navigationReleasesFollow,
@@ -99,5 +100,28 @@ describe("navigationReleasesFollow", () => {
       navigationReleasesFollow({ source: "command", releasesFollow: false }, viewport(true, true)),
     ).toBe(false);
     expect(navigationReleasesFollow({ source: "scroll" }, viewport(false, false))).toBe(true);
+  });
+});
+
+describe("createUpwardWheelGate", () => {
+  it("ignores tiny upward jitter and releases once intentional upward scroll accumulates", () => {
+    const gate = createUpwardWheelGate(12, 180);
+    expect(gate({ deltaY: -4, deltaMode: 0, now: 100 })).toBe(false);
+    expect(gate({ deltaY: -5, deltaMode: 0, now: 120 })).toBe(false);
+    expect(gate({ deltaY: -4, deltaMode: 0, now: 140 })).toBe(true);
+  });
+
+  it("resets accumulated jitter after the time window or downward scroll", () => {
+    const gate = createUpwardWheelGate(12, 180);
+    expect(gate({ deltaY: -8, deltaMode: 0, now: 100 })).toBe(false);
+    expect(gate({ deltaY: 2, deltaMode: 0, now: 120 })).toBe(false);
+    expect(gate({ deltaY: -8, deltaMode: 0, now: 140 })).toBe(false);
+    expect(gate({ deltaY: -8, deltaMode: 0, now: 400 })).toBe(false);
+    expect(gate({ deltaY: -12, deltaMode: 0, now: 420 })).toBe(true);
+  });
+
+  it("releases immediately for non-pixel wheel notches", () => {
+    const gate = createUpwardWheelGate(12, 180);
+    expect(gate({ deltaY: -1, deltaMode: 1, now: 100 })).toBe(true);
   });
 });

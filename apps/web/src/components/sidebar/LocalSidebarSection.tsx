@@ -8,9 +8,11 @@ import { useSyncExternalStore } from "react";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
 import { useIsZhLocale } from "../../localCustomI18n";
+import { isSidebarAgent } from "./localSidebarHierarchy";
 import { resolveSidebarThreadStatus } from "../Sidebar.logic";
 import {
-  localSidebarCompletionKey,
+  agentStage,
+  hasPendingCompletion,
   readSidebarCompletionAcknowledgment,
   subscribeSidebarCompletionAcknowledgments,
 } from "./sidebarLocalCompletion";
@@ -23,6 +25,7 @@ function resolveLocalSidebarGroupStatus(
   isUnread: (thread: EnvironmentThreadShell) => boolean,
 ) {
   const statuses = new Set(threads.map(resolveSidebarThreadStatus));
+  const agents = new Set(threads.filter(isSidebarAgent).map(agentStage));
   if (
     statuses.has("approval") ||
     statuses.has("input") ||
@@ -31,8 +34,9 @@ function resolveLocalSidebarGroupStatus(
     threads.some((thread) => thread.hasActionableProposedPlan)
   )
     return "attention";
-  if (statuses.has("failed")) return "failed";
+  if (statuses.has("failed") || agents.has("failed") || agents.has("stopped")) return "failed";
   if (
+    agents.has("working") ||
     statuses.has("working") ||
     statuses.has("preparing") ||
     threads.some((thread) => thread.runtime?.status === "running")
@@ -46,8 +50,7 @@ export function useLocalSidebarGroupStatus(threads: readonly EnvironmentThreadSh
   const getStatus = () => {
     return resolveLocalSidebarGroupStatus(threads, (thread) => {
       const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-      const completion = localSidebarCompletionKey(thread.latestRun);
-      return completion !== null && completion !== readSidebarCompletionAcknowledgment(key);
+      return hasPendingCompletion(thread, readSidebarCompletionAcknowledgment(key));
     });
   };
 

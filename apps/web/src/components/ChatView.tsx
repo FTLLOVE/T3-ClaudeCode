@@ -7,6 +7,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import { deriveTimelineLiveFollowBadge } from "./chat/MessagesTimeline.logic";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -141,6 +142,8 @@ import {
   useState,
 } from "react";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
+import { trimIdleHighlights } from "./chat/MarkdownCodeBlock";
+import { trimRenderedMarkdown } from "./chat/markdownRenderer";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -300,10 +303,11 @@ import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { deriveLocalComposerTurnSpeed } from "./chat/localComposerSpeed";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { LocalDraftGreeting } from "./chat/LocalDraftGreeting";
-import { LOCAL_CUSTOM_DESKTOP } from "../localCustom";
+import { LOCAL_CUSTOM_DESKTOP, useLocalShowStepCount } from "../localCustom";
 import { LocalThreadDetailsDock } from "./chat/LocalThreadDetailsDock";
 import {
   acknowledgeSidebarCompletion,
+  acknowledgeAgents,
   canAcknowledgeSidebarCompletionFromContent,
   isContentAcknowledgePointerEvent,
 } from "./sidebar/sidebarLocalCompletion";
@@ -445,6 +449,7 @@ const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
+const DISMISSED_TASK_PLAN_SCHEMA = Schema.NullOr(Schema.String);
 
 type ChatViewProps =
   | {
@@ -487,6 +492,26 @@ export default function ChatView(props: ChatViewProps) {
     embedded: parentPanel,
   } = props;
   const embedded = parentPanel !== undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release only reconstructible caches after a long background stay.
+  useEffect(() => {
+    if (embedded || !LOCAL_CUSTOM_DESKTOP) return;
+    let timer: number | undefined;
+    const update = () => {
+      window.clearTimeout(timer);
+      if (document.hidden) {
+        timer = window.setTimeout(() => {
+          trimIdleHighlights();
+          trimRenderedMarkdown();
+        }, 60_000);
+      }
+    };
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [embedded]);
   const panelHostShell = useQuietThreadShell(parentPanel?.hostRef ?? null);
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
@@ -1687,6 +1712,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const timelineEntries = isServerThread ? serverTimelineEntries : draftTimelineEntries;
   const taskProgressVisibility = useClientSettings(resolveLocalTaskProgressVisibility);
+  const [showStepCount] = useLocalShowStepCount();
   const taskProgress =
     LOCAL_CUSTOM_DESKTOP && serverProjection !== null
       ? resolveLocalTaskProgress(
@@ -1704,7 +1730,7 @@ export default function ChatView(props: ChatViewProps) {
   const [dismissedTaskPlan, setDismissedTaskPlan] = useLocalStorage(
     `t3:local-custom:dismissed-task-plan:${activeThreadKey ?? routeThreadKey}`,
     null,
-    Schema.NullOr(Schema.String),
+    DISMISSED_TASK_PLAN_SCHEMA,
   );
   const localTask =
     taskProgress && taskAutoVisible && taskProgress.id !== dismissedTaskPlan
@@ -1718,11 +1744,9 @@ export default function ChatView(props: ChatViewProps) {
   );
   const latestAssistantPlanText =
     interactionMode === "plan"
-      ? (timelineMessages
-          .findLast(
-            (msg) => msg.role === "assistant" && !msg.streaming && msg.text.trim().length > 0,
-          )
-          ?.text ?? null)
+      ? (timelineMessages.findLast(
+          (msg) => msg.role === "assistant" && !msg.streaming && msg.text.trim().length > 0,
+        )?.text ?? null)
       : null;
   const timelineEmpty = timelineEntries.length === 0 && !hasStreamedTimelineRows;
   const displayedTimelineKey = activeThreadKey ?? routeThreadKey;
@@ -2127,15 +2151,10 @@ export default function ChatView(props: ChatViewProps) {
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
   const threadPanelInlineOpen = useRightPanelStore(
-    (state) =>
-      !LOCAL_CUSTOM_DESKTOP &&
-      selectThreadPanelOpen(state, activeThreadRef, "inline"),
+    (state) => !LOCAL_CUSTOM_DESKTOP && selectThreadPanelOpen(state, activeThreadRef, "inline"),
   );
   const threadPanelPinned = useRightPanelStore(
-    (state) =>
-      LOCAL_CUSTOM_DESKTOP &&
-      !embedded &&
-      selectThreadPanelPinned(state, activeThreadRef),
+    (state) => LOCAL_CUSTOM_DESKTOP && !embedded && selectThreadPanelPinned(state, activeThreadRef),
   );
   const [canDockThreadDetails, setCanDockThreadDetails] = useState(false);
   const [threadDetailsDockTarget, setThreadDetailsDockTarget] = useState<HTMLDivElement | null>(
@@ -2168,11 +2187,7 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelOpen = useRightPanelStore(
     (state) =>
       !threadPanelCoveredByTools &&
-      selectThreadPanelOpen(
-        state,
-        activeThreadRef,
-        threadPanelPresentation,
-      ),
+      selectThreadPanelOpen(state, activeThreadRef, threadPanelPresentation),
   );
   const supportsThreadPullRequests = serverConfig !== null;
   const visiblePullRequests = visibleThreadPullRequests(
@@ -2216,11 +2231,14 @@ export default function ChatView(props: ChatViewProps) {
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
+    proactiveDocumentsEnabled: LOCAL_CUSTOM_DESKTOP && !shouldUsePlanSidebarSheet && !embedded,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
     runningTurnId: activeRunningTurnId,
     latestRun: activeLatestRun,
     latestRunSettled,
+    timelineEntries,
+    workspaceRoot: activeWorkspaceRoot,
     turnDiffSummaries,
     isGitRepo: gitStatusQuery.data?.isRepo,
     linkedPullRequest: linkedThreadPullRequest,
@@ -2317,6 +2335,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const {
     showScrollToBottom,
+    hasUnreadBelow,
     timelineLiveFollowEnabled,
     onComposerPageScrollKeyDownStable,
     onComposerPageScrollKeyUpStable,
@@ -2340,6 +2359,7 @@ export default function ChatView(props: ChatViewProps) {
     threadStatus,
     activeActivityRun,
     activeRunningTurnId,
+    isWorking,
     timelineEntries,
     timelineAnchorMessageId,
     setTimelineAnchor,
@@ -3377,6 +3397,37 @@ export default function ChatView(props: ChatViewProps) {
         message.inputIntent === "queued_turn" &&
         !serverProjection?.messages.some((committed) => committed.id === message.id),
     );
+  const timelineAwaitingUser =
+    activePendingApproval !== null
+      ? ("approval" as const)
+      : activePendingUserInput !== null ||
+          // A secret request has no runtime request; the shell carries it.
+          activeThreadShell?.hasPendingUserInput === true
+        ? ("input" as const)
+        : null;
+  const timelineProviderStartingLabel = activeActivityRun?.providerStartingLabelMsg
+    ? messages(activeActivityRun.providerStartingLabelMsg)
+    : null;
+  const scrollToEndLiveStatus =
+    LOCAL_CUSTOM_DESKTOP && showScrollToBottom && !isThreadFindActive
+      ? deriveTimelineLiveFollowBadge(
+          {
+            timelineEntries,
+            latestRun: activeActivityRun,
+            runningRunId: activeRunningTurnId,
+            isWorking,
+            awaitingUser: timelineAwaitingUser,
+            startingLabel: isPreparingWorktree
+              ? gt("Setting up worktree…")
+              : isCompacting
+                ? gt("Compacting context")
+                : timelineProviderStartingLabel,
+            hasUnreadBelow,
+            showStepCount,
+          },
+          messages,
+        )
+      : null;
   const scrollToEndSummary =
     [
       childInputNow?.waitingLabel ?? null,
@@ -3575,7 +3626,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const mainViewControls =
     !LOCAL_CUSTOM_DESKTOP && !embedded && activeThreadRef && isServerThread ? (
-      <nav aria-label={gt("Workspace")} className="no-drag flex shrink-0 items-center gap-0.5">
+      <nav aria-label={gt("Workspace")} className="flex shrink-0 items-center gap-0.5">
         {(["chat", "diff", "files", "terminal"] as const).map((kind) => {
           const selected =
             kind === "chat"
@@ -3630,6 +3681,10 @@ export default function ChatView(props: ChatViewProps) {
     }
     if (!isContentAcknowledgePointerEvent(event)) return;
     const shell = readThreadShell(activeThreadRef) ?? activeThreadShell;
+    if (shell?.source?.subagentRoot && !shell.latestRun) {
+      acknowledgeAgents([shell], true);
+      return;
+    }
     if (!shell || !canAcknowledgeSidebarCompletionFromContent(shell)) return;
     acknowledgeSidebarCompletion(scopedThreadKey(activeThreadRef), shell.latestRun);
   };
@@ -3763,6 +3818,14 @@ export default function ChatView(props: ChatViewProps) {
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
+                  onSideDraft={
+                    LOCAL_CUSTOM_DESKTOP &&
+                    sideChat.available &&
+                    !sideChatDisabledReason &&
+                    activeThreadKey === routeThreadKey
+                      ? sideChat.openDraft
+                      : undefined
+                  }
                   onReplyToResponse={replyToResponseStable}
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
@@ -3770,24 +3833,12 @@ export default function ChatView(props: ChatViewProps) {
                   isWorking={isWorking}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
-                  awaitingUser={
-                    activePendingApproval !== null
-                      ? "approval"
-                      : activePendingUserInput !== null ||
-                          // A secret request has no runtime request; the shell carries it.
-                          activeThreadShell?.hasPendingUserInput === true
-                        ? "input"
-                        : null
-                  }
+                  awaitingUser={timelineAwaitingUser}
                   awaitingRequestId={
                     activePendingApproval?.requestId ?? activePendingUserInput?.requestId ?? null
                   }
                   activeTurnStartedAt={activeWorkStartedAt}
-                  providerStartingLabel={
-                    activeActivityRun?.providerStartingLabelMsg
-                      ? messages(activeActivityRun.providerStartingLabelMsg)
-                      : null
-                  }
+                  providerStartingLabel={timelineProviderStartingLabel}
                   worktreeSetup={worktreeSetup}
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
@@ -3858,6 +3909,7 @@ export default function ChatView(props: ChatViewProps) {
                 <ScrollToEndButton
                   bottom={composerInFlow ? 4 : scrollToEndClearance + 4}
                   summary={scrollToEndSummary}
+                  liveStatus={scrollToEndLiveStatus}
                   onScrollToEnd={() => scrollToEnd(true)}
                 />
               )}

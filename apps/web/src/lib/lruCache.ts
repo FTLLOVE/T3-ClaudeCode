@@ -33,7 +33,7 @@ export class LRUCache<T> {
       this.cache.delete(key);
     }
 
-    this.evictIfNeeded(approximateSize);
+    this.trim(this.maxMemoryBytes - approximateSize, this.maxEntries - 1);
     this.cache.set(key, { value, approximateSize });
     this.totalSize += approximateSize;
   }
@@ -48,11 +48,8 @@ export class LRUCache<T> {
     this.cache.set(key, entry);
   }
 
-  private evictIfNeeded(incomingSize: number): void {
-    while (
-      (this.cache.size >= this.maxEntries || this.totalSize + incomingSize > this.maxMemoryBytes) &&
-      this.cache.size > 0
-    ) {
+  trim(byteBudget: number, entryBudget = this.maxEntries): void {
+    while ((this.cache.size > entryBudget || this.totalSize > byteBudget) && this.cache.size > 0) {
       const oldestKey = this.cache.keys().next().value;
       if (oldestKey === undefined) {
         break;

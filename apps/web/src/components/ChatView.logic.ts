@@ -1,4 +1,5 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { extractMarkdownLinkHrefs } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { type OrchestrationV2ProviderTurn, type RunAttemptId } from "@t3tools/contracts";
@@ -217,6 +218,83 @@ export function shouldRetargetThreadPullRequestPanel(
     surface.repository.toLowerCase() === previousRepository &&
     surface.number === previous.number
   );
+}
+
+const PROACTIVE_DOCUMENT_EXTENSION_PATTERN =
+  /\.(?:xlsx|xls|ods|csv|tsv|docx|doc|odt|pptx|odp|pdf)$/i;
+
+function toWorkspaceRelativeDocumentPath(
+  rawPath: string,
+  workspaceRoot: string | undefined,
+): string | null {
+  let candidate = rawPath.trim();
+  if (!candidate || /^(?:https?:|mailto:|data:|blob:|conversation:)/i.test(candidate)) {
+    return null;
+  }
+  if (/^file:\/\//i.test(candidate)) {
+    candidate = candidate.replace(/^file:\/\//i, "");
+    try {
+      candidate = decodeURIComponent(candidate);
+    } catch {
+      // Keep original path when URI decoding fails.
+    }
+  }
+  candidate = candidate.replace(/[?#].*$/, "");
+  if (!PROACTIVE_DOCUMENT_EXTENSION_PATTERN.test(candidate)) {
+    return null;
+  }
+  const normalized = candidate.replace(/\\/g, "/");
+  if (normalized.startsWith("/")) {
+    const normalizedRoot = workspaceRoot?.replace(/\\/g, "/").replace(/\/+$/, "");
+    if (!normalizedRoot || !normalized.startsWith(`${normalizedRoot}/`)) {
+      return null;
+    }
+    const rel = normalized.slice(normalizedRoot.length + 1);
+    return rel && !rel.startsWith("../") && !rel.includes("/../") ? rel : null;
+  }
+  const rel = normalized.replace(/^\.\//, "");
+  return rel && !rel.startsWith("../") && !rel.includes("/../") ? rel : null;
+}
+
+/**
+ * 提取当前或刚结束轮次中生成/修改的表格、Word、PPT、PDF 等富文档工作区相对路径，
+ * 用于在右侧分栏自动展开实时预览。
+ */
+export function extractProactiveDocumentPath(input: {
+  readonly timelineEntries: ReadonlyArray<TimelineEntry>;
+  readonly runId: RunId | null;
+  readonly workspaceRoot: string | undefined;
+}): string | null {
+  const { timelineEntries, runId, workspaceRoot } = input;
+  if (runId === null || timelineEntries.length === 0) return null;
+  for (let i = timelineEntries.length - 1; i >= 0; i--) {
+    const entry = timelineEntries[i]!;
+    const entryRunId =
+      entry.kind === "message"
+        ? entry.message.runId
+        : entry.kind === "work"
+          ? entry.entry.runId
+          : null;
+    if (entryRunId !== runId) continue;
+    if (entry.kind === "work") {
+      const files = entry.entry.changedFiles;
+      if (files && files.length > 0) {
+        for (let j = files.length - 1; j >= 0; j--) {
+          const rel = toWorkspaceRelativeDocumentPath(files[j]!, workspaceRoot);
+          if (rel !== null) return rel;
+        }
+      }
+      continue;
+    }
+    if (entry.kind === "message" && entry.message.role === "assistant" && entry.message.text) {
+      const hrefs = extractMarkdownLinkHrefs(entry.message.text);
+      for (let j = hrefs.length - 1; j >= 0; j--) {
+        const rel = toWorkspaceRelativeDocumentPath(hrefs[j]!, workspaceRoot);
+        if (rel !== null) return rel;
+      }
+    }
+  }
+  return null;
 }
 
 export function shouldOpenProactiveTurnDiff(input: {

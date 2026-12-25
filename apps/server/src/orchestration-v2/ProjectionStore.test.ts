@@ -8704,7 +8704,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           type: "thread.created",
           threadId,
           occurredAt: now,
-          payload: makeThread(threadId),
+          payload:
+            threadId === childThreadId
+              ? {
+                  ...makeThread(threadId),
+                  creationSource: "provider",
+                  createdBy: "agent",
+                  lineage: {
+                    parentThreadId: memberThreadId,
+                    relationshipToParent: "subagent",
+                    rootThreadId: memberThreadId,
+                  },
+                }
+              : makeThread(threadId),
         });
       }
 
@@ -8812,6 +8824,28 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           payload: node,
         });
       }
+
+      const nativeRoot = {
+        id: childRootNodeId,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      } as const;
+      const childShell = yield* projectionStore.getThreadShell(childThreadId);
+      assert.equal(childShell?.latestRunId, null);
+      assert.deepEqual(childShell?.subagentRoot, nativeRoot);
+      const snapshot = yield* projectionStore.getShellSnapshot();
+      assert.deepEqual(
+        snapshot.threads.find((row) => row.id === childThreadId)?.subagentRoot,
+        nativeRoot,
+      );
+      assert.deepEqual(
+        ProjectionStore.threadShellFromProjection(
+          yield* projectionStore.getThreadProjection(childThreadId),
+        ).subagentRoot,
+        nativeRoot,
+      );
+      assert.isUndefined((yield* projectionStore.getThreadShell(memberThreadId))?.subagentRoot);
 
       const recoveryThreadIds = yield* projectionStore.getRecoveryThreadIds("runtime");
       assert.include(recoveryThreadIds, runningThreadId);
@@ -9714,6 +9748,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             plan.join("\n"),
             "orchestration_v2_projection_turn_items_usage_limit_idx",
             marker,
+          );
+        }
+        if (marker === "AS blocking_failure_payload_json") {
+          assert.isTrue(
+            plan.some(
+              (detail) =>
+                detail.startsWith("SEARCH root ") &&
+                detail.includes("projection_nodes_thread_run_idx (thread_id=? AND run_id=?)"),
+            ),
           );
         }
         const bindingLookup = plan.findIndex((detail) => detail.startsWith("SEARCH binding "));

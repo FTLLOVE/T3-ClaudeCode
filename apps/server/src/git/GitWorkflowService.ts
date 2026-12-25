@@ -1,3 +1,4 @@
+import * as Semaphore from "effect/Semaphore";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,6 +24,8 @@ import {
   type GitResolvePullRequestResult,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
+  type VcsProjectChanges,
+  type VcsProjectChangesInput,
   type VcsStatusInput,
   type VcsStatusLocalResult,
   type VcsStatusRemoteResult,
@@ -46,6 +49,9 @@ export class GitWorkflowService extends Context.Service<
       readonly cwd: string;
       readonly refName: string;
     }) => Effect.Effect<boolean, GitCommandError>;
+    readonly projectChanges: (
+      input: VcsProjectChangesInput,
+    ) => Effect.Effect<VcsProjectChanges, GitManagerServiceError>;
     readonly status: (
       input: VcsStatusInput,
     ) => Effect.Effect<VcsStatusResult, GitManagerServiceError>;
@@ -192,6 +198,7 @@ function nonRepositoryListRefs(): VcsListRefsResult {
 /** @public */
 export const make = Effect.gen(function* () {
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
+  const projectReads = Semaphore.makeUnsafe(2);
   const git = yield* GitVcsDriver.GitVcsDriver;
   const gitManager = yield* GitManager.GitManager;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -337,6 +344,46 @@ export const make = Effect.gen(function* () {
             Effect.map((result) => result.stdout.trim().length > 0),
           );
     }),
+    projectChanges: Effect.fn("GitWorkflowService.projectChanges")(function* ({
+      cwd,
+      includeFiles,
+    }: VcsProjectChangesInput) {
+      const operation = "GitWorkflowService.projectChanges";
+      if (!(yield* detectGitRepositoryForStatus(operation, cwd))) return { count: 0, files: [] };
+      const { stdout, stdoutTruncated } = yield* git.execute({
+        operation,
+        cwd,
+        args: ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--renames"],
+        env: { GIT_OPTIONAL_LOCKS: "0" },
+        maxOutputBytes: 8 * 1024 * 1024,
+      });
+      if (stdoutTruncated)
+        return yield* new GitManagerError({
+          operation,
+          cwd,
+          detail: "Git status output truncated.",
+        });
+      const records = stdout.split("\0");
+      const paths = new Map<string, number>();
+      const files: VcsProjectChanges["files"][number][] = [];
+      for (let i = 0; i < records.length; i++) {
+        const record = records[i];
+        if (!record) continue;
+        const status = record.slice(0, 2);
+        const path = record.slice(3);
+        // -z puts the destination first. A staged deletion may also reappear as untracked.
+        const previousPath = /[RC]/.test(status) ? (records[++i] ?? null) : null;
+        const index = paths.get(path);
+        if (index === undefined) paths.set(path, paths.size);
+        if (includeFiles)
+          files[index ?? files.length] = {
+            path,
+            previousPath,
+            status: index === undefined ? status : "D?",
+          };
+      }
+      return { count: paths.size, files };
+    }, projectReads.withPermit),
     status: Effect.fn("GitWorkflowService.status")(function (input) {
       return detectGitRepositoryForStatus("GitWorkflowService.status", input.cwd).pipe(
         Effect.flatMap((isGitRepository) =>

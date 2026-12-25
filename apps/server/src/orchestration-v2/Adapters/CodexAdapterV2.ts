@@ -748,6 +748,8 @@ const isProviderAdapterRuntimeRequestResponseError = Schema.is(
   ProviderAdapter.ProviderAdapterRuntimeRequestResponseError,
 );
 
+declare const __T3CODE_LOCAL_CUSTOM__: boolean;
+
 function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   readonly approvalPolicy: CodexSchema.V2TurnStartParams__AskForApproval;
   readonly approvalsReviewer: CodexSchema.V2TurnStartParams__ApprovalsReviewer;
@@ -780,16 +782,19 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
       };
     case "full-access":
       return {
-        // `never` also rejects browser and app access prompts before the client sees them.
-        approvalPolicy: {
-          granular: {
-            mcp_elicitations: true,
-            request_permissions: false,
-            rules: false,
-            sandbox_approval: false,
-            skill_approval: false,
-          },
-        },
+        // 定制版完全访问不弹审批。标准版保留浏览器和应用的交互授权。
+        approvalPolicy:
+          typeof __T3CODE_LOCAL_CUSTOM__ !== "undefined" && __T3CODE_LOCAL_CUSTOM__
+            ? "never"
+            : {
+                granular: {
+                  mcp_elicitations: true,
+                  request_permissions: false,
+                  rules: false,
+                  sandbox_approval: false,
+                  skill_approval: false,
+                },
+              },
         approvalsReviewer: "user",
         sandboxPolicy: {
           type: "dangerFullAccess",

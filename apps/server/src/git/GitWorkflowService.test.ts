@@ -14,6 +14,58 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowService", (it) => {
+  it.effect("counts renamed and partially staged paths once and expands new directories", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-changes-" });
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const run = (...args: string[]) => driver.execute({ operation: "test.setupRepo", cwd, args });
+      yield* run("init", "-b", "main");
+      yield* fileSystem.writeFileString(cwd + "/old", "initial");
+      yield* fileSystem.writeFileString(cwd + "/partial", "one");
+      yield* run("add", ".");
+      yield* run("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "initial");
+      yield* run("mv", "old", "new name");
+      yield* fileSystem.writeFileString(cwd + "/partial", "two");
+      yield* run("add", "partial");
+      yield* fileSystem.writeFileString(cwd + "/partial", "three");
+      yield* fileSystem.makeDirectory(cwd + "/nested");
+      yield* fileSystem.writeFileString(cwd + "/nested/a", "");
+      yield* fileSystem.writeFileString(cwd + "/nested/b", "");
+      const summary = yield* workflow.projectChanges({ cwd, includeFiles: false });
+      assert.deepEqual(summary, { count: 4, files: [] });
+      const changes = yield* workflow.projectChanges({ cwd, includeFiles: true });
+      assert.equal(changes.count, 4);
+      assert.deepEqual(changes.files, [
+        { path: "new name", previousPath: "old", status: "R " },
+        { path: "partial", previousPath: null, status: "MM" },
+        { path: "nested/a", previousPath: null, status: "??" },
+        { path: "nested/b", previousPath: null, status: "??" },
+      ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        GitWorkflowService.layer.pipe(
+          Layer.provide(
+            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
+              detect: () => Effect.succeed({ kind: "git" } as VcsDriverRegistry.VcsDriverHandle),
+            }),
+          ),
+          Layer.provide(Layer.mock(GitManager.GitManager)({})),
+          Layer.provideMerge(GitVcsDriver.layer),
+          Layer.provideMerge(VcsProcess.layer),
+          Layer.provideMerge(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-changes-" }).pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
   it.effect("finds a name among the refs of every namespace", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

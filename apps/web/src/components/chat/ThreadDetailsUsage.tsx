@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import { ProviderDriverKind, type EnvironmentId, type ServerProvider } from "@t3tools/contracts";
+import type { EnvironmentId, ServerProvider, ServerProviderUsageWindow } from "@t3tools/contracts";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
@@ -9,11 +9,14 @@ import {
   displayLimitWindows,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
-import { cursorUsageWindowDetails } from "@t3tools/shared/usageLimitsCopy";
+import { cursorUsageWindowDetails, formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
+import * as Schema from "effect/Schema";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useLocalQuotaRefresh } from "./useLocalQuotaRefresh";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
@@ -23,29 +26,21 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatChatTimestampTooltip, formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
+import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
-import { isZhLocale, localizeQuotaWindowLabel } from "../../localCustomI18n";
+import { desktopText, isZhLocale, localizeQuotaWindowLabel } from "../../localCustomI18n";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import type { LocalComposerQuotaGroup } from "./localComposerQuotaGroups";
+import { AntigravityIcon, ClaudeAI, OpenAI } from "../Icons";
+import { Badge } from "../ui/badge";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 
 type UsageTone = "error" | "warning" | null;
 
-const LOCAL_DETAILS_OPEN_REFRESH_COOLDOWN_MS = 60_000;
 const MANUAL_QUOTA_MIN_SPIN_MS = 350;
 const MANUAL_QUOTA_ASYNC_WAIT_MS = 8_000;
-const localDetailsLastRefreshByEnv = new Map<EnvironmentId, number>();
-
-function formatQuotaSyncTime(epochMs: number, includeSeconds: boolean): string {
-  const date = new Date(epochMs);
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mm = String(date.getMinutes()).padStart(2, "0");
-  if (!includeSeconds) return `${hh}:${mm}`;
-  const ss = String(date.getSeconds()).padStart(2, "0");
-  return `${hh}:${mm}:${ss}`;
-}
 
 export function ThreadDetailsUsage({
   environmentId,
@@ -69,6 +64,11 @@ export function ThreadDetailsUsage({
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
+  const [showClaude, setShowClaude] = useLocalStorage(
+    "t3:thread-details:show-antigravity-claude",
+    false,
+    Schema.Boolean,
+  );
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [syncSession, setSyncSession] = useState<{
     readonly id: number;
@@ -102,24 +102,19 @@ export function ThreadDetailsUsage({
   const effectiveIsRefreshing =
     isRefreshing || (syncSession !== null && pendingSyncGroupIds.size > 0);
 
-  const refresh = useEffectEvent(() => {
-    if (LOCAL_CUSTOM_DESKTOP) {
-      const nowMs = Date.now();
-      const last = localDetailsLastRefreshByEnv.get(environmentId) ?? 0;
-      if (nowMs - last < LOCAL_DETAILS_OPEN_REFRESH_COOLDOWN_MS) return;
-      localDetailsLastRefreshByEnv.set(environmentId, nowMs);
-      void settlePromise(() =>
-        refreshProviders({ environmentId, input: { refreshModels: false } }),
-      );
-      return;
-    }
+  const refreshQuota = useLocalQuotaRefresh(
+    LOCAL_CUSTOM_DESKTOP && connected ? environmentId : null,
+    presentation?.serverConfig?.providers ?? [],
+  );
+  const refresh = useEffectEvent((id: EnvironmentId) => {
+    if (LOCAL_CUSTOM_DESKTOP) return;
     void settlePromise(() =>
-      refreshUsageLimits(environmentId, () => refreshProviders({ environmentId, input: {} }), true),
+      refreshUsageLimits(id, () => refreshProviders({ environmentId: id, input: {} }), true),
     );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes quotas when the card opens or its environment changes
   useEffect(() => {
-    if (connected) refresh();
+    if (connected) refresh(environmentId);
   }, [connected, environmentId]);
 
   const handleManualRefresh = async () => {
@@ -134,11 +129,11 @@ export function ThreadDetailsUsage({
     }
     const nextSession = baseline.size > 0 ? { id: ++syncIdRef.current, baseline } : null;
     setSyncSession(nextSession);
-    localDetailsLastRefreshByEnv.set(environmentId, Date.now());
     setIsRefreshing(true);
     const startedAt = Date.now();
     try {
-      await refreshProviders({ environmentId, input: { refreshModels: false } });
+      if (LOCAL_CUSTOM_DESKTOP) await refreshQuota("manual");
+      else await refreshProviders({ environmentId, input: { refreshModels: false } });
       const elapsed = Date.now() - startedAt;
       if (elapsed < MANUAL_QUOTA_MIN_SPIN_MS) {
         await new Promise((resolve) =>
@@ -160,106 +155,107 @@ export function ThreadDetailsUsage({
 
   if (localQuotaGroups) {
     if (localQuotaGroups.length === 0) return null;
-    let latestCheckedAtMs: number | null = null;
-    for (const group of localQuotaGroups) {
-      if (!group.checkedAt) continue;
-      const parsed = Date.parse(group.checkedAt);
-      if (Number.isFinite(parsed) && (latestCheckedAtMs === null || parsed > latestCheckedAtMs)) {
-        latestCheckedAtMs = parsed;
-      }
-    }
     return (
       <ThreadDetailsSection
         headingId="thread-details-usage-heading"
         title={gt("Usage limits")}
         actions={
-          LOCAL_CUSTOM_DESKTOP && connected ? (
-            <>
-              {effectiveIsRefreshing ? (
-                <span className="text-2xs text-muted-foreground tabular-nums">
-                  {isZh ? "同步中" : "Syncing"}
-                </span>
-              ) : latestCheckedAtMs !== null ? (
-                <span
-                  className="text-2xs text-muted-foreground tabular-nums"
-                  title={
-                    isZh
-                      ? `上次额度同步 ${formatQuotaSyncTime(latestCheckedAtMs, true)}`
-                      : `Last synced at ${formatQuotaSyncTime(latestCheckedAtMs, true)}`
+          <>
+            {localQuotaGroups.some((group) => group.claudeWindows?.length) ? (
+              <label className="me-1 inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground">
+                <span id="thread-details-claude-label">Claude</span>
+                <Switch
+                  size="sm"
+                  aria-labelledby="thread-details-claude-label"
+                  checked={showClaude}
+                  onCheckedChange={setShowClaude}
+                />
+              </label>
+            ) : null}
+            {LOCAL_CUSTOM_DESKTOP && connected ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleManualRefresh();
+                      }}
+                      disabled={effectiveIsRefreshing}
+                      aria-label={desktopText(isZh, "Refresh quotas")}
+                      className="inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+                    />
                   }
                 >
-                  {formatQuotaSyncTime(latestCheckedAtMs, false)}
-                </span>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => {
-                  void handleManualRefresh();
-                }}
-                disabled={effectiveIsRefreshing}
-                aria-label={isZh ? "刷新额度" : "Refresh quotas"}
-                title={isZh ? "刷新额度" : "Refresh quotas"}
-                className="inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
-              >
-                <RefreshCwIcon
-                  aria-hidden
-                  className={cn("size-3", effectiveIsRefreshing && "animate-spin")}
-                />
-              </button>
-            </>
-          ) : undefined
+                  <RefreshCwIcon
+                    aria-hidden
+                    className={cn("size-3", effectiveIsRefreshing && "animate-spin")}
+                  />
+                </TooltipTrigger>
+                <TooltipPopup>{desktopText(isZh, "Refresh quotas")}</TooltipPopup>
+              </Tooltip>
+            ) : null}
+          </>
         }
       >
-        <div data-thread-details-quota-list className="space-y-3 px-2.5 pb-0.5 text-[13px]">
-          {localQuotaGroups.map(({ id, kind, label, checkedAt, windows }) => {
-            const parsedGroupCheckedAt = checkedAt ? Date.parse(checkedAt) : Number.NaN;
-            const groupCheckedAtMs = Number.isFinite(parsedGroupCheckedAt)
-              ? parsedGroupCheckedAt
-              : null;
-            const isGroupSyncing = effectiveIsRefreshing && pendingSyncGroupIds.has(id);
+        <div data-thread-details-quota-list className="divide-y divide-border/60 px-2.5">
+          {localQuotaGroups.map(({ id, kind, label, windows, claudeWindows }) => {
+            const extra = showClaude ? claudeWindows : undefined;
+            const shared = extra?.some((window) => window.id.startsWith("3p-"));
             return (
-              <div key={id} data-thread-details-quota-group={id} className="space-y-2">
-                <h4
-                  title={
-                    groupCheckedAtMs !== null
-                      ? isZh
-                        ? `同步于 ${formatQuotaSyncTime(groupCheckedAtMs, true)}`
-                        : `Synced at ${formatQuotaSyncTime(groupCheckedAtMs, true)}`
-                      : undefined
-                  }
-                  className="flex items-center gap-1.5 font-medium text-foreground"
-                >
-                  {kind === "gpt" || kind === "gemini" ? (
-                    <ProviderInstanceIcon
-                      driverKind={ProviderDriverKind.make(kind === "gpt" ? "codex" : "antigravity")}
-                      displayName={label}
-                      indicatorBackground="var(--popover)"
-                      className="size-4"
-                      iconClassName="size-3.5"
-                    />
-                  ) : null}
-                  <span>{kind === "gpt" ? "Codex · GPT" : label}</span>
-                  {isGroupSyncing ? (
-                    <span className="ms-auto text-3xs font-normal text-muted-foreground">
-                      {isZh ? "同步中" : "Syncing"}
-                    </span>
-                  ) : null}
+              <div
+                key={id}
+                data-thread-details-quota-group={id}
+                aria-busy={pendingSyncGroupIds.has(id)}
+                className="space-y-2 py-3 first:pt-1 last:pb-1"
+              >
+                <h4 className="flex items-center gap-1.5 text-sm font-medium">
+                  {kind === "gpt" ? (
+                    <>
+                      <OpenAI aria-hidden className="size-4 text-info" />
+                      Codex
+                      <Badge variant="secondary" size="sm">
+                        {label}
+                      </Badge>
+                    </>
+                  ) : kind === "gemini" ? (
+                    <>
+                      <AntigravityIcon aria-hidden className="size-4" />
+                      {label.split(" · ", 1)[0]}
+                      <span className="min-w-0 truncate rounded-sm bg-muted px-1.5 text-xs text-muted-foreground">
+                        {label.replace(/^Gemini · /, "")}
+                      </span>
+                    </>
+                  ) : (
+                    label
+                  )}
                 </h4>
-                {windows.length === 0 ? (
+                {windows.length ? (
+                  <QuotaMeters
+                    windows={windows}
+                    now={now}
+                    timestampFormat={timestampFormat}
+                    family={kind}
+                  />
+                ) : !extra?.length ? (
                   <p className="text-xs text-muted-foreground">
                     {gt("Usage limits are unavailable for this provider")}
                   </p>
                 ) : null}
-                {windows.map((window) => (
-                  <QuotaRow
-                    key={window.id}
-                    label={window.label}
-                    remaining={remainingPercent(window)}
-                    resetsAt={window.resetsAt}
-                    now={now}
-                    timestampFormat={timestampFormat}
-                  />
-                ))}
+                {extra?.length ? (
+                  <>
+                    <h5 className="flex items-center gap-1.5 text-xs font-medium">
+                      <ClaudeAI aria-hidden className="size-4" />
+                      {shared ? localizeQuotaWindowLabel("Claude & GPT (shared)", isZh) : "Claude"}
+                    </h5>
+                    <QuotaMeters
+                      windows={extra}
+                      now={now}
+                      timestampFormat={timestampFormat}
+                      family="claude"
+                    />
+                  </>
+                ) : null}
               </div>
             );
           })}
@@ -291,7 +287,7 @@ export function ThreadDetailsUsage({
         : (providerClients.get(driver)?.label ?? String(driver));
   return (
     <ThreadDetailsSection headingId="thread-details-usage-heading" title={gt("Usage limits")}>
-      <div data-thread-details-quota-list className="space-y-2 px-2.5 pb-0.5 text-[13px]">
+      <div data-thread-details-quota-list className="space-y-2 px-2.5 pb-0.5 text-xs">
         <h4 className="flex items-center gap-1.5 font-medium text-foreground">
           <ProviderInstanceIcon
             driverKind={driver}
@@ -329,6 +325,93 @@ export function ThreadDetailsUsage({
   );
 }
 
+function QuotaMeters({
+  windows,
+  now,
+  timestampFormat,
+  family,
+}: {
+  readonly windows: readonly ServerProviderUsageWindow[];
+  readonly now: number;
+  readonly timestampFormat: Parameters<typeof formatUpcomingTimestamp>[1];
+  readonly family: LocalComposerQuotaGroup["kind"] | "claude";
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const isZh = isZhLocale(useLocale());
+  return (
+    <div className={cn("grid gap-4 tabular-nums", windows.length > 1 && "grid-cols-2")}>
+      {windows.map((window) => {
+        const left = remainingPercent(window);
+        const period = family === "other" ? window.label : window.label.split(" · ").at(-1)!;
+        const label = localizeQuotaWindowLabel(
+          family !== "other" && window.windowDurationMins === 300 ? "5-hour" : period,
+          isZh,
+        );
+        const reset = formatResetsIn(window, now, m);
+        return (
+          <div key={window.id} className="min-w-0 space-y-1">
+            <div className="flex items-baseline justify-between gap-1">
+              <span className="min-w-0 truncate text-xs text-muted-foreground">{label}</span>
+              <span
+                className={cn(
+                  "text-lg font-semibold leading-none",
+                  left <= 10 && "text-error-foreground",
+                )}
+              >
+                {left}
+                <span className="text-xs font-medium">%</span>
+              </span>
+            </div>
+            <div
+              role="meter"
+              aria-label={localizeQuotaWindowLabel(window.label, isZh)}
+              aria-valuenow={left}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuetext={gt("{remaining}% left", { remaining: left })}
+              className="h-3 bg-foreground/15"
+              style={{
+                maskImage:
+                  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='12'%3E%3Crect width='3' height='12' rx='1.5'/%3E%3C/svg%3E\")",
+                maskSize: "5px 100%",
+              }}
+            >
+              <div
+                className={cn(
+                  "h-full",
+                  family === "gpt"
+                    ? "bg-info"
+                    : family === "gemini"
+                      ? "bg-success"
+                      : family === "claude"
+                        ? "bg-desktop-accent"
+                        : "bg-primary",
+                )}
+                style={{ width: `${left}%` }}
+              />
+            </div>
+            <Tooltip>
+              <TooltipTrigger
+                render={<div tabIndex={0} className="text-center text-2xs text-muted-foreground" />}
+              >
+                {reset ?? "–"}
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                {reset && window.resetsAt
+                  ? gt("Resets {resetsAt}", {
+                      resetsAt: formatChatTimestampTooltip(window.resetsAt, timestampFormat, m),
+                    })
+                  : gt("Next reset unavailable")}
+              </TooltipPopup>
+            </Tooltip>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function QuotaRow({
   remaining,
   resetsAt,
@@ -358,36 +441,53 @@ function QuotaRow({
         </span>
       </div>
       {modelLabel ? (
-        <div className="truncate text-xs text-muted-foreground" title={modelLabel}>
-          {modelLabel}
-        </div>
+        <Tooltip>
+          <TooltipTrigger render={<div className="truncate text-xs text-muted-foreground" />}>
+            {modelLabel}
+          </TooltipTrigger>
+          <TooltipPopup>{modelLabel}</TooltipPopup>
+        </Tooltip>
       ) : null}
       <div
-        className="h-[3px] overflow-hidden rounded-full bg-[var(--t3-details-track,color-mix(in_srgb,var(--foreground)_16%,transparent))]"
+        className="h-0.75 overflow-hidden rounded-full bg-foreground/15"
+        style={{
+          backgroundColor:
+            "var(--t3-details-track, color-mix(in srgb, var(--foreground) 16%, transparent))",
+        }}
         aria-hidden
       >
         <div
           className={cn(
             "h-full rounded-full",
-            remaining <= 10
-              ? "bg-error"
-              : remaining <= 20
-                ? "bg-warning"
-                : "bg-[var(--t3-details-accent,var(--app-theme-accent,var(--primary)))]",
+            remaining <= 10 ? "bg-error" : remaining <= 20 ? "bg-warning" : "bg-primary",
           )}
-          style={{ width: `${remaining}%` }}
+          style={{
+            width: `${remaining}%`,
+            ...(remaining > 20
+              ? {
+                  backgroundColor:
+                    "var(--t3-details-accent, var(--app-theme-accent, var(--primary)))",
+                }
+              : {}),
+          }}
         />
       </div>
       {resetsAt ? (
-        <time
-          dateTime={resetsAt}
-          title={formatChatTimestampTooltip(resetsAt, timestampFormat, m)}
-          className="block text-xs text-muted-foreground tabular-nums"
-        >
-          {gt("Resets {resetsAt}", {
-            resetsAt: formatUpcomingTimestamp(resetsAt, timestampFormat, now, undefined, m),
-          })}
-        </time>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <time
+                dateTime={resetsAt}
+                className="block text-xs text-muted-foreground tabular-nums"
+              />
+            }
+          >
+            {gt("Resets {resetsAt}", {
+              resetsAt: formatUpcomingTimestamp(resetsAt, timestampFormat, now, undefined, m),
+            })}
+          </TooltipTrigger>
+          <TooltipPopup>{formatChatTimestampTooltip(resetsAt, timestampFormat, m)}</TooltipPopup>
+        </Tooltip>
       ) : (
         <div className="text-xs text-muted-foreground">{gt("Next reset unavailable")}</div>
       )}
@@ -431,19 +531,25 @@ export function ThreadDetailsContext({
       showHeading={detailed}
       actions={
         LOCAL_CUSTOM_DESKTOP && detailed && onCompact ? (
-          <button
-            type="button"
-            data-local-details-compact-btn
-            onClick={onCompact}
-            title={isZh ? "压缩当前会话上下文 (/compact)" : "Compact thread context (/compact)"}
-            className="inline-flex h-5 cursor-pointer items-center rounded border border-border/65 bg-muted/40 px-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            {isZh ? "压缩 /compact" : "Compact"}
-          </button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  data-local-details-compact-btn
+                  onClick={onCompact}
+                  className="inline-flex h-5 cursor-pointer items-center rounded border border-border/65 bg-muted/40 px-1.5 text-3xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                />
+              }
+            >
+              {desktopText(isZh, "Compact /compact")}
+            </TooltipTrigger>
+            <TooltipPopup>{desktopText(isZh, "Compact thread context (/compact)")}</TooltipPopup>
+          </Tooltip>
         ) : undefined
       }
     >
-      <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-[13px]">
+      <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         <UsageRow
           label={
             detailed && used !== null

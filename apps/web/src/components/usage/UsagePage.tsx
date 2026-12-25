@@ -38,7 +38,7 @@ import {
 
 import { cn } from "../../lib/utils";
 import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
-import { isZhLocale } from "../../localCustomI18n";
+import { desktopText, isZhLocale } from "../../localCustomI18n";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -79,7 +79,7 @@ import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { useLocalCcSwitchLogsDialogStore } from "./LocalCcSwitchLogsDialog";
+import { useLocalCcSwitchLogsDialogStore } from "./localCcSwitchLogsDialogStore";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -457,7 +457,7 @@ export function UsagePage() {
                 <Button
                   type="button"
                   onClick={() => useLocalCcSwitchLogsDialogStore.getState().openDialog("all")}
-                  aria-label={isZhLocale(locale) ? "CC Switch 用量明细" : "CC Switch usage logs"}
+                  aria-label={desktopText(isZhLocale(locale), "CC Switch usage logs")}
                   data-local-usage-ccswitch-logs-btn
                   size="icon-sm"
                   variant="ghost"
@@ -467,7 +467,7 @@ export function UsagePage() {
               <ScrollTextIcon className="size-4" />
             </TooltipTrigger>
             <TooltipPopup side="bottom">
-              {isZhLocale(locale) ? "CC Switch 用量明细" : "CC Switch usage logs"}
+              {desktopText(isZhLocale(locale), "CC Switch usage logs")}
             </TooltipPopup>
           </Tooltip>
         ) : null}
@@ -535,7 +535,7 @@ export function UsagePage() {
                 <Button
                   type="button"
                   onClick={() => useLocalCcSwitchLogsDialogStore.getState().openDialog("all")}
-                  aria-label={isZhLocale(locale) ? "CC Switch 用量明细" : "CC Switch usage logs"}
+                  aria-label={desktopText(isZhLocale(locale), "CC Switch usage logs")}
                   data-local-usage-ccswitch-logs-btn
                   size="icon-sm"
                   variant="ghost"
@@ -545,7 +545,7 @@ export function UsagePage() {
               <ScrollTextIcon className="size-4" />
             </TooltipTrigger>
             <TooltipPopup side="bottom">
-              {isZhLocale(locale) ? "CC Switch 用量明细" : "CC Switch usage logs"}
+              {desktopText(isZhLocale(locale), "CC Switch usage logs")}
             </TooltipPopup>
           </Tooltip>
         ) : null}

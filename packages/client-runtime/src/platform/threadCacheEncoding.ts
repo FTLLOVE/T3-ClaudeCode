@@ -147,6 +147,8 @@ export function makeStoredThreadSnapshotEncoder(options: {
           chunk: ReadonlyArray<Row>,
         ) => Effect.Effect<ReadonlyArray<unknown>, Schema.SchemaError>,
       ) {
+        const output: unknown[] = [];
+        const indexes: number[] = [];
         let misses: Array<Row> = [];
         const encodeMisses = Effect.gen(function* () {
           if (hasWorked) yield* yieldToHost;
@@ -155,20 +157,27 @@ export function makeStoredThreadSnapshotEncoder(options: {
           chunk.forEach((encoded, index) => {
             const row = { encoded, length: JSON.stringify(encoded).length };
             cache.set(misses[index]!, row);
+            output[indexes[index]!] = encoded;
             length += row.length;
           });
           misses = [];
+          indexes.length = 0;
         });
         for (const row of rows) {
           const cached = cache.get(row);
-          if (cached === undefined) misses.push(row);
-          else length += cached.length;
+          if (cached === undefined) {
+            indexes.push(output.length);
+            misses.push(row);
+          } else {
+            length += cached.length;
+          }
+          output.push(cached?.encoded);
           if (misses.length === ROWS_PER_CHUNK) yield* encodeMisses;
           if (length > maxJsonLength) return undefined;
         }
         if (misses.length > 0) yield* encodeMisses;
         if (length > maxJsonLength) return undefined;
-        return rows.map((row) => cache.get(row)!.encoded);
+        return output;
       });
     const encodeProjectionRows =
       /* Runs once per thread save inside the traced store call. */

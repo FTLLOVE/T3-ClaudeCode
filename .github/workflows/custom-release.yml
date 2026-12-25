@@ -144,7 +144,12 @@ jobs:
 
           Unofficial build. Verify SHA-256 before installation. No publisher signature or Apple notarization. Your OS may block launch. Back up your data and sign in to your own providers. Windows uses the native backend without a bundled WSL runtime.
 
-          [中文指南](https://github.com/FTLLOVE/T3-ClaudeCode#readme) · [English guide](https://github.com/FTLLOVE/T3-ClaudeCode/blob/main/README.en.md)
+          [中文指南](https://github.com/FTLLOVE/T3-ClaudeCode#readme) · [English guide](https://github.com/FTLLOVE/T3-ClaudeCode/blob/main/README.en.md) · [更新日志 / Changelog](https://github.com/FTLLOVE/T3-ClaudeCode/blob/main/CHANGELOG.md)
           NOTES
-          gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.commit.message | split("\n")[0]' >> notes.md
+          {
+            echo ""
+            echo "## 更新日志 / What's Changed"
+            echo ""
+            gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.commit.message'
+          } >> notes.md
           gh release create "$tag" "$win" "$mac" SHA256SUMS.txt --target "$GITHUB_SHA" --title "T3-ClaudeCode $VERSION · Windows x64 / Mac arm64" --notes-file notes.md --latest

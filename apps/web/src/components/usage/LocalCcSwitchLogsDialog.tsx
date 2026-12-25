@@ -1,25 +1,27 @@
+import { subscribeVisibleInterval } from "../../lib/documentActivity";
 import {
   ActivityIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ClockIcon,
+  CpuIcon,
   LayersIcon,
   RefreshCwIcon,
-  SparklesIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { create } from "zustand";
+import { useLocalCcSwitchLogsDialogStore } from "./localCcSwitchLogsDialogStore";
 
 import { readDesktopPrimaryBearerToken } from "../../environments/primary/desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/target";
 import { cn } from "../../lib/utils";
-import { isActiveLocaleZh, useIsZhLocale } from "../../localCustomI18n";
+import { desktopText, isActiveLocaleZh, useIsZhLocale } from "../../localCustomI18n";
 import {
   formatCcSwitchRate,
   formatCcSwitchTtft,
   formatCompactTokensCount,
 } from "../chat/LocalCcSwitchStatsView";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 type CcSwitchLogsRange = "today" | "24h" | "7d" | "30d" | "all";
 type CcSwitchLogsStatusFilter = "all" | "ok" | "error";
@@ -100,20 +102,6 @@ interface CcSwitchLogsSnapshot {
   readonly availableModels: ReadonlyArray<string>;
 }
 
-interface LocalCcSwitchLogsDialogState {
-  readonly open: boolean;
-  readonly initialAppType: string;
-  readonly openDialog: (appType?: string) => void;
-  readonly closeDialog: () => void;
-}
-
-export const useLocalCcSwitchLogsDialogStore = create<LocalCcSwitchLogsDialogState>((set) => ({
-  open: false,
-  initialAppType: "all",
-  openDialog: (appType = "all") => set({ open: true, initialAppType: appType || "all" }),
-  closeDialog: () => set({ open: false }),
-}));
-
 function isSameOriginBrowserPrimary(): boolean {
   if (
     typeof window === "undefined" ||
@@ -134,7 +122,7 @@ function appDisplayLabel(appType: string): string {
   if (lower === "agy" || lower === "antigravity") return "Antigravity";
   if (lower === "codex") return "Codex";
   if (lower === "claude") return "Claude";
-  if (lower === "gemini") return "Gemini";
+  if (lower === "gemini") return desktopText(false, "Gemini");
   if (lower === "opencode") return "OpenCode";
   return appType;
 }
@@ -142,15 +130,15 @@ function appDisplayLabel(appType: string): string {
 function appBadgeColor(appType: string): string {
   const lower = appType.toLowerCase();
   if (lower === "agy" || lower === "antigravity") {
-    return "bg-blue-500/12 text-blue-600 dark:bg-blue-400/15 dark:text-blue-300";
+    return "bg-info/15 text-info-foreground";
   }
   if (lower === "codex") {
-    return "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300";
+    return "bg-success/15 text-success-foreground";
   }
   if (lower === "claude") {
-    return "bg-orange-500/12 text-orange-700 dark:bg-orange-400/15 dark:text-orange-300";
+    return "bg-desktop-accent/15 text-desktop-accent";
   }
-  return "bg-black/6 text-[#5C5B57] dark:bg-white/10 dark:text-[#A8A8A8]";
+  return "bg-muted text-muted-foreground";
 }
 
 function formatLogTimestamp(epochMs: number): string {
@@ -167,39 +155,28 @@ function formatExactOrCompact(value: number): string {
   return value.toLocaleString();
 }
 
-const RANGE_OPTIONS: ReadonlyArray<{
-  readonly value: CcSwitchLogsRange;
-  readonly zh: string;
-  readonly en: string;
-}> = [
-  { value: "today", zh: "今日", en: "Today" },
-  { value: "24h", zh: "近 24 小时", en: "Last 24h" },
-  { value: "7d", zh: "近 7 天", en: "Last 7d" },
-  { value: "30d", zh: "近 30 天", en: "Last 30d" },
-  { value: "all", zh: "全部时间", en: "All time" },
-];
+const RANGE_OPTIONS = [
+  { value: "today", textKey: "Today" },
+  { value: "24h", textKey: "Last 24h" },
+  { value: "7d", textKey: "Last 7d" },
+  { value: "30d", textKey: "Last 30d" },
+  { value: "all", textKey: "All time" },
+] as const;
 
-const STATUS_OPTIONS: ReadonlyArray<{
-  readonly value: CcSwitchLogsStatusFilter;
-  readonly zh: string;
-  readonly en: string;
-}> = [
-  { value: "all", zh: "全部状态", en: "All status" },
-  { value: "ok", zh: "成功 (2xx)", en: "Success (2xx)" },
-  { value: "error", zh: "异常状态", en: "Errors" },
-];
-
-export function LocalCcSwitchLogsDialogHost() {
-  const open = useLocalCcSwitchLogsDialogStore((s) => s.open);
-  const initialAppType = useLocalCcSwitchLogsDialogStore((s) => s.initialAppType);
-  if (!open) return null;
-  return <LocalCcSwitchLogsDialog key={initialAppType} initialAppType={initialAppType} />;
-}
+const STATUS_OPTIONS = [
+  { value: "all", textKey: "All status" },
+  { value: "ok", textKey: "Success (2xx)" },
+  { value: "error", textKey: "Errors" },
+] as const;
 
 const DIALOG_LIVE_POLL_MS = 5_000;
 const MIN_MANUAL_REFRESH_SPIN_MS = 350;
 
-function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: string }) {
+export default function LocalCcSwitchLogsDialog({
+  initialAppType,
+}: {
+  readonly initialAppType: string;
+}) {
   const isZh = useIsZhLocale();
   const closeDialog = useLocalCcSwitchLogsDialogStore((s) => s.closeDialog);
   const [range, setRange] = useState<CcSwitchLogsRange>("today");
@@ -209,7 +186,7 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
   const [activeTab, setActiveTab] = useState<CcSwitchLogsTab>("logs");
   const [page, setPage] = useState<number>(1);
   const [refreshNonce, setRefreshNonce] = useState<number>(0);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loadedKey, setLoadedKey] = useState<string>("");
   const [manualRefreshing, setManualRefreshing] = useState<boolean>(false);
   const [refreshNotice, setRefreshNotice] = useState<{
     readonly text: string;
@@ -220,6 +197,9 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
   const snapshotRef = useRef<CcSwitchLogsSnapshot | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
+  const queryKey = JSON.stringify([range, appType, modelFilter, statusFilter, page, refreshNonce]);
+  const loading = loadedKey !== queryKey;
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the toast timer on unmount
   useEffect(() => {
     return () => {
@@ -229,6 +209,7 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
     };
   }, []);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window Escape keydown while dialog is mounted
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -241,13 +222,12 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [closeDialog]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches logs on filter/refresh changes and drives loading/notice state
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches logs on filter/refresh changes and polls live page 1
   useEffect(() => {
     let cancelled = false;
     let inFlight = false;
     const isManualRefresh = refreshNonce !== lastHandledRefreshNonceRef.current;
     lastHandledRefreshNonceRef.current = refreshNonce;
-    setLoading(true);
 
     const showRefreshNotice = (text: string, tone: "muted" | "success" | "error") => {
       if (noticeTimerRef.current !== null) {
@@ -270,7 +250,13 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
       const prevTotal = prevSnap?.totalCount ?? null;
       const prevLatestLogAt = prevSnap?.latestLogAtMs ?? prevSnap?.logs[0]?.createdAtMs ?? null;
       const prevFirstId = prevSnap?.logs[0]?.requestId ?? null;
-      if (!options?.silent) setLoading(true);
+      const finish = () => {
+        inFlight = false;
+        if (!cancelled) {
+          if (!options?.silent) setLoadedKey(queryKey);
+          if (isForce) setManualRefreshing(false);
+        }
+      };
       if (isForce) {
         setManualRefreshing(true);
         setRefreshNotice(null);
@@ -304,13 +290,21 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
             await new Promise((resolve) => window.setTimeout(resolve, remainingSpin));
           }
         }
-        if (cancelled) return;
+        if (cancelled) {
+          finish();
+          return;
+        }
         if (!response.ok) {
-          if (isForce) showRefreshNotice(isActiveLocaleZh() ? "刷新失败" : "Refresh failed", "error");
+          if (isForce)
+            showRefreshNotice(desktopText(isActiveLocaleZh(), "Refresh failed"), "error");
+          finish();
           return;
         }
         const data = (await response.json()) as CcSwitchLogsSnapshot;
-        if (cancelled) return;
+        if (cancelled) {
+          finish();
+          return;
+        }
         setSnapshot((prev) => {
           const keepPrev =
             prev &&
@@ -332,7 +326,7 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
               nextFirstId !== prevFirstId);
           const zhNow = isActiveLocaleZh();
           showRefreshNotice(
-            hasNewData ? (zhNow ? "已更新" : "Updated") : zhNow ? "已是最新" : "Up to date",
+            desktopText(zhNow, hasNewData ? "Updated" : "Up to date"),
             hasNewData ? "success" : "muted",
           );
         }
@@ -343,46 +337,30 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
             await new Promise((resolve) => window.setTimeout(resolve, remainingSpin));
           }
           if (!cancelled) {
-            showRefreshNotice(isActiveLocaleZh() ? "刷新失败" : "Refresh failed", "error");
+            showRefreshNotice(desktopText(isActiveLocaleZh(), "Refresh failed"), "error");
           }
         }
-        // Keep previous snapshot on transient errors
-      } finally {
-        inFlight = false;
-        if (!cancelled) {
-          if (!options?.silent) setLoading(false);
-          if (isForce) setManualRefreshing(false);
-        }
       }
+      finish();
     };
 
     void load({ force: isManualRefresh });
     // Live-refresh only on page 1 while the dialog is open and visible; server mtime cache makes unchanged polls <0.1ms.
-    const timer =
+    const stop =
       page === 1
-        ? window.setInterval(() => {
-            void load({ silent: true });
-          }, DIALOG_LIVE_POLL_MS)
-        : null;
-    const handleVisibility = () => {
-      if (!document.hidden && page === 1) {
-        void load({ silent: true });
-      }
-    };
-    document.addEventListener("visibilitychange", handleVisibility);
-
+        ? subscribeVisibleInterval(() => void load({ silent: true }), DIALOG_LIVE_POLL_MS)
+        : undefined;
     return () => {
       cancelled = true;
-      if (timer !== null) window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", handleVisibility);
+      stop?.();
     };
-  }, [appType, modelFilter, page, range, refreshNonce, statusFilter]);
+  }, [appType, modelFilter, page, queryKey, range, refreshNonce, statusFilter]);
 
   const summary = snapshot?.summary;
   const successRate =
     summary && summary.totalRequests > 0
       ? ((summary.successRequests / summary.totalRequests) * 100).toFixed(1)
-      : "—";
+      : "–";
 
   const appFilterList = (() => {
     const base = new Set<string>(["codex", "agy"]);
@@ -398,28 +376,27 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
       aria-modal="true"
       aria-labelledby="local-ccswitch-logs-title"
       data-local-ccswitch-logs-dialog
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[1.5px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/45 p-4 backdrop-blur-xs"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           closeDialog();
         }
       }}
     >
-      <div className="flex h-[min(86vh,780px)] w-[min(94vw,1120px)] flex-col overflow-hidden rounded-[14px] border border-black/10 bg-white text-[#1a1a1a] shadow-[0_24px_60px_rgba(0,0,0,0.28)] dark:border-white/10 dark:bg-[#1e1e1e] dark:text-[#F1F2F2] dark:shadow-[0_24px_60px_rgba(0,0,0,0.62)]">
+      <div
+        style={{ height: "min(86vh, 780px)", width: "min(94vw, 1120px)" }}
+        className="flex flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
+      >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/8 px-5 py-3.5 dark:border-white/8">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <ActivityIcon
-              className="size-4 text-[#D97757]"
-              strokeWidth={1.75}
-              aria-hidden
-            />
-            <h2 id="local-ccswitch-logs-title" className="text-[15px] font-semibold">
-              {isZh ? "CC Switch 用量明细" : "CC Switch usage logs"}
+            <ActivityIcon className="size-4 text-desktop-accent" strokeWidth={1.75} aria-hidden />
+            <h2 id="local-ccswitch-logs-title" className="text-sm font-semibold">
+              {desktopText(isZh, "CC Switch usage logs")}
             </h2>
             {snapshot?.updatedAtMs ? (
-              <span className="text-[11.5px] text-[var(--sb-text-tertiary)] tabular-nums">
-                {isZh ? "同步于 " : "Synced "}
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {desktopText(isZh, "Synced ")}
                 {new Date(snapshot.updatedAtMs).toLocaleTimeString([], {
                   hour: "2-digit",
                   minute: "2-digit",
@@ -430,12 +407,12 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
             {refreshNotice ? (
               <span
                 className={cn(
-                  "rounded px-1.5 py-0.5 text-[11px]",
+                  "rounded px-1.5 py-0.5 text-2xs",
                   refreshNotice.tone === "success"
-                    ? "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300"
+                    ? "bg-success/15 text-success-foreground"
                     : refreshNotice.tone === "error"
-                      ? "bg-red-500/12 text-red-600 dark:bg-red-400/15 dark:text-red-300"
-                      : "bg-black/5 text-[var(--sb-text-tertiary)] dark:bg-white/8",
+                      ? "bg-error/15 text-error-foreground"
+                      : "bg-muted text-muted-foreground",
                 )}
               >
                 {refreshNotice.text}
@@ -447,19 +424,19 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
               type="button"
               onClick={() => setRefreshNonce((n) => n + 1)}
               disabled={loading || manualRefreshing}
-              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] border border-black/10 bg-white px-2.5 text-[12px] text-[var(--sb-text-secondary)] transition-colors hover:bg-[var(--sb-hover-bg)] hover:text-[var(--sb-text)] disabled:opacity-50 dark:border-white/10 dark:bg-[#2a2a2a]"
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
             >
               <RefreshCwIcon
                 className={cn("size-3.5", (loading || manualRefreshing) && "animate-spin")}
                 strokeWidth={1.5}
               />
-              <span>{isZh ? "刷新" : "Refresh"}</span>
+              <span>{desktopText(isZh, "Refresh")}</span>
             </button>
             <button
               type="button"
-              aria-label={isZh ? "关闭" : "Close"}
+              aria-label={desktopText(isZh, "Close")}
               onClick={closeDialog}
-              className="grid size-7 cursor-pointer place-items-center rounded-[7px] text-[var(--sb-text-secondary)] transition-colors hover:bg-[var(--sb-hover-bg)] hover:text-[var(--sb-text)]"
+              className="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <XIcon className="size-4" strokeWidth={1.5} />
             </button>
@@ -467,29 +444,29 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
         </div>
 
         {/* Filter bar */}
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-black/6 bg-[#f4f4f5]/80 px-5 py-2.5 dark:border-white/6 dark:bg-[#252525]/70">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/70 bg-muted/50 px-5 py-2.5">
           {/* Time range */}
-          <div className="inline-flex items-center gap-1.5 rounded-[8px] border border-black/10 bg-white px-2 py-1 text-[12px] dark:border-white/10 dark:bg-[#2a2a2a]">
-            <ClockIcon className="size-3.5 text-[var(--sb-text-tertiary)]" strokeWidth={1.5} />
+          <div className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1 text-xs">
+            <ClockIcon className="size-3.5 text-muted-foreground" strokeWidth={1.5} />
             <select
-              aria-label={isZh ? "时间范围" : "Time range"}
+              aria-label={desktopText(isZh, "Time range")}
               value={range}
               onChange={(event) => {
                 setRange(event.currentTarget.value as CcSwitchLogsRange);
                 setPage(1);
               }}
-              className="cursor-pointer bg-transparent pr-1 text-[12px] font-medium text-[var(--sb-text)] outline-none"
+              className="cursor-pointer bg-transparent pr-1 text-xs font-medium text-foreground outline-none"
             >
               {RANGE_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
-                  {isZh ? opt.zh : opt.en}
+                  {desktopText(isZh, opt.textKey)}
                 </option>
               ))}
             </select>
           </div>
 
           {/* App segmented filter */}
-          <div className="inline-flex items-center gap-0.5 rounded-[8px] border border-black/10 bg-white p-0.5 text-[12px] dark:border-white/10 dark:bg-[#2a2a2a]">
+          <div className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-background p-0.5 text-xs">
             {appFilterList.map((candidate) => {
               const active = appType === candidate;
               return (
@@ -502,35 +479,31 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
                     setPage(1);
                   }}
                   className={cn(
-                    "cursor-pointer rounded-[6px] px-2.5 py-1 text-[12px] transition-colors",
+                    "cursor-pointer rounded-md px-2.5 py-1 text-xs transition-colors",
                     active
-                      ? "bg-[#1a1a1a] font-medium text-white dark:bg-[#F1F2F2] dark:text-[#141413]"
-                      : "text-[var(--sb-text-secondary)] hover:bg-[var(--sb-hover-bg)] hover:text-[var(--sb-text)]",
+                      ? "bg-foreground font-medium text-background"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
                   )}
                 >
-                  {candidate === "all"
-                    ? isZh
-                      ? "全部应用"
-                      : "All apps"
-                    : appDisplayLabel(candidate)}
+                  {candidate === "all" ? desktopText(isZh, "All apps") : appDisplayLabel(candidate)}
                 </button>
               );
             })}
           </div>
 
           {/* Model filter */}
-          <div className="inline-flex items-center gap-1.5 rounded-[8px] border border-black/10 bg-white px-2 py-1 text-[12px] dark:border-white/10 dark:bg-[#2a2a2a]">
-            <SparklesIcon className="size-3.5 text-[var(--sb-text-tertiary)]" strokeWidth={1.5} />
+          <div className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1 text-xs">
+            <CpuIcon className="size-3.5 text-muted-foreground" strokeWidth={1.5} />
             <select
-              aria-label={isZh ? "模型筛选" : "Model filter"}
+              aria-label={desktopText(isZh, "Model filter")}
               value={modelFilter}
               onChange={(event) => {
                 setModelFilter(event.currentTarget.value);
                 setPage(1);
               }}
-              className="max-w-[200px] cursor-pointer truncate bg-transparent pr-1 text-[12px] text-[var(--sb-text)] outline-none"
+              className="max-w-52 cursor-pointer truncate bg-transparent pr-1 text-xs text-foreground outline-none"
             >
-              <option value="">{isZh ? "全部模型" : "All models"}</option>
+              <option value="">{desktopText(isZh, "All models")}</option>
               {(snapshot?.availableModels ?? []).map((modelName) => (
                 <option key={modelName} value={modelName}>
                   {modelName}
@@ -540,20 +513,20 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
           </div>
 
           {/* Status filter */}
-          <div className="ms-auto inline-flex items-center gap-1.5 rounded-[8px] border border-black/10 bg-white px-2 py-1 text-[12px] dark:border-white/10 dark:bg-[#2a2a2a]">
-            <LayersIcon className="size-3.5 text-[var(--sb-text-tertiary)]" strokeWidth={1.5} />
+          <div className="ms-auto inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1 text-xs">
+            <LayersIcon className="size-3.5 text-muted-foreground" strokeWidth={1.5} />
             <select
-              aria-label={isZh ? "状态码筛选" : "Status filter"}
+              aria-label={desktopText(isZh, "Status filter")}
               value={statusFilter}
               onChange={(event) => {
                 setStatusFilter(event.currentTarget.value as CcSwitchLogsStatusFilter);
                 setPage(1);
               }}
-              className="cursor-pointer bg-transparent pr-1 text-[12px] text-[var(--sb-text)] outline-none"
+              className="cursor-pointer bg-transparent pr-1 text-xs text-foreground outline-none"
             >
               {STATUS_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
-                  {isZh ? opt.zh : opt.en}
+                  {desktopText(isZh, opt.textKey)}
                 </option>
               ))}
             </select>
@@ -561,88 +534,82 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
         </div>
 
         {/* Summary KPI Strip (no cost fields) */}
-        <div className="grid shrink-0 grid-cols-2 gap-2.5 border-b border-black/6 px-5 py-3 sm:grid-cols-3 lg:grid-cols-6 dark:border-white/6">
-          <div className="flex flex-col gap-0.5 rounded-[9px] border border-black/7 bg-white px-3 py-2 dark:border-white/7 dark:bg-[#252525]">
-            <span className="text-[11px] text-[var(--sb-text-tertiary)]">
-              {isZh ? "总请求数" : "Requests"}
-            </span>
+        <div className="grid shrink-0 grid-cols-2 gap-2.5 border-b border-border/70 px-5 py-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="flex flex-col gap-0.5 rounded-lg border border-border/80 bg-card px-3 py-2">
+            <span className="text-2xs text-muted-foreground">{desktopText(isZh, "Requests")}</span>
             <div className="flex items-baseline gap-1.5 tabular-nums">
-              <span className="text-[16px] font-semibold">
-                {summary ? summary.totalRequests.toLocaleString() : "—"}
+              <span className="text-base font-semibold">
+                {summary ? summary.totalRequests.toLocaleString() : "–"}
               </span>
               {summary && summary.totalRequests > 0 ? (
-                <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                  {successRate}%
-                </span>
+                <span className="text-2xs text-success-foreground">{successRate}%</span>
               ) : null}
             </div>
           </div>
-          <div className="flex flex-col gap-0.5 rounded-[9px] border border-black/7 bg-white px-3 py-2 dark:border-white/7 dark:bg-[#252525]">
-            <span className="text-[11px] text-[var(--sb-text-tertiary)]">
-              {isZh ? "真实消耗" : "Total tokens"}
+          <div className="flex flex-col gap-0.5 rounded-lg border border-border/80 bg-card px-3 py-2">
+            <span className="text-2xs text-muted-foreground">
+              {desktopText(isZh, "Total tokens")}
             </span>
-            <span className="text-[16px] font-semibold tabular-nums">
-              {summary ? formatCompactTokensCount(summary.totalTokens) : "—"}
-            </span>
-          </div>
-          <div className="flex flex-col gap-0.5 rounded-[9px] border border-black/7 bg-white px-3 py-2 dark:border-white/7 dark:bg-[#252525]">
-            <span className="text-[11px] text-[var(--sb-text-tertiary)]">
-              {isZh ? "缓存命中率" : "Cache hit rate"}
-            </span>
-            <span className="text-[16px] font-semibold tabular-nums">
-              {summary?.cacheHitRate != null ? `${summary.cacheHitRate.toFixed(1)}%` : "—"}
+            <span className="text-base font-semibold tabular-nums">
+              {summary ? formatCompactTokensCount(summary.totalTokens) : "–"}
             </span>
           </div>
-          <div className="flex flex-col gap-0.5 rounded-[9px] border border-black/7 bg-white px-3 py-2 dark:border-white/7 dark:bg-[#252525]">
-            <span className="text-[11px] text-[var(--sb-text-tertiary)]">
-              {isZh ? "新增输入 / 输出" : "New in / Out"}
+          <div className="flex flex-col gap-0.5 rounded-lg border border-border/80 bg-card px-3 py-2">
+            <span className="text-2xs text-muted-foreground">
+              {desktopText(isZh, "Cache hit rate")}
             </span>
-            <span className="truncate text-[13.5px] font-semibold tabular-nums">
+            <span className="text-base font-semibold tabular-nums">
+              {summary?.cacheHitRate != null ? `${summary.cacheHitRate.toFixed(1)}%` : "–"}
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5 rounded-lg border border-border/80 bg-card px-3 py-2">
+            <span className="text-2xs text-muted-foreground">
+              {desktopText(isZh, "New in / Out")}
+            </span>
+            <span className="truncate text-sm font-semibold tabular-nums">
               {summary
                 ? `${formatCompactTokensCount(summary.newInputTokens)} / ${formatCompactTokensCount(summary.outputTokens)}`
-                : "—"}
+                : "–"}
             </span>
           </div>
-          <div className="flex flex-col gap-0.5 rounded-[9px] border border-black/7 bg-white px-3 py-2 dark:border-white/7 dark:bg-[#252525]">
-            <span className="text-[11px] text-[var(--sb-text-tertiary)]">
-              {isZh ? "平均速度" : "Avg speed"}
-            </span>
-            <span className="text-[15px] font-semibold tabular-nums">
+          <div className="flex flex-col gap-0.5 rounded-lg border border-border/80 bg-card px-3 py-2">
+            <span className="text-2xs text-muted-foreground">{desktopText(isZh, "Avg speed")}</span>
+            <span className="text-sm font-semibold tabular-nums">
               {summary?.avgTokensPerSecond != null
                 ? formatCcSwitchRate(summary.avgTokensPerSecond)
-                : "—"}
+                : "–"}
             </span>
           </div>
-          <div className="flex flex-col gap-0.5 rounded-[9px] border border-black/7 bg-white px-3 py-2 dark:border-white/7 dark:bg-[#252525]">
-            <span className="text-[11px] text-[var(--sb-text-tertiary)]">
-              {isZh ? "首字中位数" : "Median TTFT"}
+          <div className="flex flex-col gap-0.5 rounded-lg border border-border/80 bg-card px-3 py-2">
+            <span className="text-2xs text-muted-foreground">
+              {desktopText(isZh, "Median TTFT")}
             </span>
-            <span className="text-[15px] font-semibold tabular-nums">
+            <span className="text-sm font-semibold tabular-nums">
               {summary?.medianFirstTokenMs != null
                 ? formatCcSwitchTtft(summary.medianFirstTokenMs)
-                : "—"}
+                : "–"}
             </span>
           </div>
         </div>
 
         {/* Sub-tabs */}
-        <div className="flex shrink-0 items-center justify-between border-b border-black/8 px-5 pt-2 dark:border-white/8">
+        <div className="flex shrink-0 items-center justify-between border-b border-border px-5 pt-2">
           <div className="flex items-center gap-4">
             {(
               [
                 {
                   id: "logs" as const,
-                  label: isZh ? "请求日志" : "Logs",
+                  label: desktopText(isZh, "Request logs"),
                   count: snapshot?.totalCount ?? 0,
                 },
                 {
                   id: "apps" as const,
-                  label: isZh ? "应用" : "Apps",
+                  label: desktopText(isZh, "Apps"),
                   count: snapshot?.apps.length ?? 0,
                 },
                 {
                   id: "models" as const,
-                  label: isZh ? "模型" : "Models",
+                  label: desktopText(isZh, "Models"),
                   count: snapshot?.models.length ?? 0,
                 },
               ] as const
@@ -654,14 +621,14 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
                   className={cn(
-                    "relative inline-flex cursor-pointer items-center gap-1.5 pb-2 text-[13px] transition-colors",
+                    "relative inline-flex cursor-pointer items-center gap-1.5 pb-2 text-xs transition-colors",
                     active
-                      ? "font-medium text-[var(--sb-text)] after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:rounded-full after:bg-[#D97757] after:content-['']"
-                      : "text-[var(--sb-text-secondary)] hover:text-[var(--sb-text)]",
+                      ? "border-b-2 border-desktop-accent font-medium text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   <span>{tab.label}</span>
-                  <span className="rounded-full bg-[var(--sb-count-bg)] px-1.5 py-px text-[11px] tabular-nums text-[var(--sb-count-text)]">
+                  <span className="rounded-full bg-muted px-1.5 py-px text-2xs text-muted-foreground tabular-nums">
                     {tab.count}
                   </span>
                 </button>
@@ -673,58 +640,52 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
         {/* Table content */}
         <div className="min-h-0 flex-1 overflow-auto px-5 py-2">
           {snapshot && !snapshot.available ? (
-            <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-[13px] text-[var(--sb-text-tertiary)]">
+            <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-xs text-muted-foreground">
               <p>
-                {isZh
-                  ? "未检测到本机 CC Switch 数据库（~/.cc-switch/cc-switch.db）。"
-                  : "Local CC Switch database (~/.cc-switch/cc-switch.db) not found."}
+                {desktopText(
+                  isZh,
+                  "Local CC Switch database (~/.cc-switch/cc-switch.db) not found.",
+                )}
               </p>
             </div>
           ) : activeTab === "logs" ? (
-            <table className="w-full border-collapse text-left text-[12.5px] tabular-nums">
-              <thead className="sticky top-0 z-[1] bg-white text-[11.5px] text-[var(--sb-text-tertiary)] dark:bg-[#1e1e1e]">
-                <tr className="border-b border-black/8 dark:border-white/8">
+            <table className="w-full border-collapse text-left text-xs tabular-nums">
+              <thead className="sticky top-0 z-10 bg-popover text-2xs text-muted-foreground">
+                <tr className="border-b border-border">
                   <th className="py-2 pr-3 font-medium whitespace-nowrap">
-                    {isZh ? "时间" : "Time"}
+                    {desktopText(isZh, "Time")}
                   </th>
                   <th className="py-2 pr-3 font-medium whitespace-nowrap">
-                    {isZh ? "应用" : "App"}
+                    {desktopText(isZh, "App")}
                   </th>
-                  <th className="py-2 pr-3 font-medium">{isZh ? "模型" : "Model"}</th>
+                  <th className="py-2 pr-3 font-medium">{desktopText(isZh, "Model")}</th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "新增输入" : "New in"}
-                  </th>
-                  <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "输出" : "Out"}
+                    {desktopText(isZh, "New in")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "缓存命中" : "Cached"}
+                    {desktopText(isZh, "Out")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "命中率" : "Hit rate"}
+                    {desktopText(isZh, "Cached")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "速度" : "Speed"}
+                    {desktopText(isZh, "Hit rate")}
+                  </th>
+                  <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
+                    {desktopText(isZh, "Speed")}
                   </th>
                   <th className="py-2 pl-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "首字" : "TTFT"}
+                    {desktopText(isZh, "TTFT")}
                   </th>
                 </tr>
               </thead>
               <tbody>
                 {(snapshot?.logs ?? []).length === 0 ? (
                   <tr>
-                    <td
-                      colSpan={9}
-                      className="py-12 text-center text-[13px] text-[var(--sb-text-tertiary)]"
-                    >
+                    <td colSpan={9} className="py-12 text-center text-xs text-muted-foreground">
                       {loading
-                        ? isZh
-                          ? "加载中..."
-                          : "Loading..."
-                        : isZh
-                          ? "当前筛选条件下暂无请求记录"
-                          : "No request logs match the current filters"}
+                        ? desktopText(isZh, "Loading...")
+                        : desktopText(isZh, "No request logs match the current filters")}
                     </td>
                   </tr>
                 ) : (
@@ -734,28 +695,33 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
                     return (
                       <tr
                         key={row.requestId}
-                        className="border-b border-black/5 transition-colors hover:bg-[var(--sb-hover-bg)] dark:border-white/5"
+                        className="border-b border-border/50 transition-colors hover:bg-accent/50"
                       >
-                        <td className="py-2 pr-3 text-[var(--sb-text-secondary)] whitespace-nowrap">
+                        <td className="py-2 pr-3 text-muted-foreground whitespace-nowrap">
                           {formatLogTimestamp(row.createdAtMs)}
                         </td>
                         <td className="py-2 pr-3 whitespace-nowrap">
                           <span
                             className={cn(
-                              "inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium",
+                              "inline-flex items-center rounded px-1.5 py-0.5 text-2xs font-medium",
                               appBadgeColor(row.appType),
                             )}
                           >
                             {appDisplayLabel(row.appType)}
                           </span>
                         </td>
-                        <td className="max-w-[260px] py-2 pr-3">
+                        <td className="max-w-64 py-2 pr-3">
                           <div className="flex items-center gap-1.5">
-                            <span className="truncate font-mono text-[12px]" title={row.model}>
-                              {row.model}
-                            </span>
+                            <Tooltip>
+                              <TooltipTrigger
+                                render={<span className="truncate font-mono text-xs" />}
+                              >
+                                {row.model}
+                              </TooltipTrigger>
+                              <TooltipPopup>{row.model}</TooltipPopup>
+                            </Tooltip>
                             {isError ? (
-                              <span className="shrink-0 rounded bg-red-500/15 px-1 py-px text-[10px] font-medium text-red-600 dark:text-red-400">
+                              <span className="shrink-0 rounded bg-error/15 px-1 py-px text-3xs font-medium text-error-foreground">
                                 {row.statusCode}
                               </span>
                             ) : null}
@@ -770,18 +736,18 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
                         <td className="py-2 px-2.5 text-right whitespace-nowrap">
                           {row.cacheReadTokens > 0
                             ? formatCompactTokensCount(row.cacheReadTokens)
-                            : "—"}
+                            : "–"}
                         </td>
                         <td className="py-2 px-2.5 text-right whitespace-nowrap">
-                          {row.cacheHitRate !== null ? `${row.cacheHitRate.toFixed(1)}%` : "—"}
+                          {row.cacheHitRate !== null ? `${row.cacheHitRate.toFixed(1)}%` : "–"}
                         </td>
                         <td className="py-2 px-2.5 text-right whitespace-nowrap">
                           {row.tokensPerSecond !== null
                             ? formatCcSwitchRate(row.tokensPerSecond)
-                            : "—"}
+                            : "–"}
                         </td>
                         <td className="py-2 pl-2.5 text-right whitespace-nowrap">
-                          {row.firstTokenMs !== null ? formatCcSwitchTtft(row.firstTokenMs) : "—"}
+                          {row.firstTokenMs !== null ? formatCcSwitchTtft(row.firstTokenMs) : "–"}
                         </td>
                       </tr>
                     );
@@ -790,36 +756,36 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
               </tbody>
             </table>
           ) : activeTab === "apps" ? (
-            <table className="w-full border-collapse text-left text-[12.5px] tabular-nums">
-              <thead className="sticky top-0 z-[1] bg-white text-[11.5px] text-[var(--sb-text-tertiary)] dark:bg-[#1e1e1e]">
-                <tr className="border-b border-black/8 dark:border-white/8">
-                  <th className="py-2 pr-3 font-medium">{isZh ? "应用" : "App"}</th>
+            <table className="w-full border-collapse text-left text-xs tabular-nums">
+              <thead className="sticky top-0 z-10 bg-popover text-2xs text-muted-foreground">
+                <tr className="border-b border-border">
+                  <th className="py-2 pr-3 font-medium">{desktopText(isZh, "App")}</th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "请求数" : "Reqs"}
+                    {desktopText(isZh, "Reqs")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "成功率" : "Success"}
+                    {desktopText(isZh, "Success")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "真实消耗" : "Tokens"}
+                    {desktopText(isZh, "Tokens")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "新增输入" : "New in"}
+                    {desktopText(isZh, "New in")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "输出" : "Out"}
+                    {desktopText(isZh, "Out")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "缓存命中" : "Cached"}
+                    {desktopText(isZh, "Cached")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "命中率" : "Hit rate"}
+                    {desktopText(isZh, "Hit rate")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "平均速度" : "Avg speed"}
+                    {desktopText(isZh, "Avg speed")}
                   </th>
                   <th className="py-2 pl-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "首字" : "TTFT"}
+                    {desktopText(isZh, "TTFT")}
                   </th>
                 </tr>
               </thead>
@@ -827,12 +793,12 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
                 {(snapshot?.apps ?? []).map((entry) => (
                   <tr
                     key={entry.appType}
-                    className="border-b border-black/5 transition-colors hover:bg-[var(--sb-hover-bg)] dark:border-white/5"
+                    className="border-b border-border/50 transition-colors hover:bg-accent/50"
                   >
                     <td className="py-2.5 pr-3">
                       <span
                         className={cn(
-                          "inline-flex items-center rounded px-2 py-0.5 text-[11.5px] font-medium",
+                          "inline-flex items-center rounded px-2 py-0.5 text-2xs font-medium",
                           appBadgeColor(entry.appType),
                         )}
                       >
@@ -856,51 +822,51 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
                       {formatCompactTokensCount(entry.cacheReadTokens)}
                     </td>
                     <td className="py-2.5 px-2.5 text-right">
-                      {entry.cacheHitRate !== null ? `${entry.cacheHitRate.toFixed(1)}%` : "—"}
+                      {entry.cacheHitRate !== null ? `${entry.cacheHitRate.toFixed(1)}%` : "–"}
                     </td>
                     <td className="py-2.5 px-2.5 text-right">
                       {entry.avgTokensPerSecond !== null
                         ? formatCcSwitchRate(entry.avgTokensPerSecond)
-                        : "—"}
+                        : "–"}
                     </td>
                     <td className="py-2.5 pl-2.5 text-right">
                       {entry.medianFirstTokenMs !== null
                         ? formatCcSwitchTtft(entry.medianFirstTokenMs)
-                        : "—"}
+                        : "–"}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           ) : (
-            <table className="w-full border-collapse text-left text-[12.5px] tabular-nums">
-              <thead className="sticky top-0 z-[1] bg-white text-[11.5px] text-[var(--sb-text-tertiary)] dark:bg-[#1e1e1e]">
-                <tr className="border-b border-black/8 dark:border-white/8">
-                  <th className="py-2 pr-3 font-medium">{isZh ? "模型" : "Model"}</th>
-                  <th className="py-2 pr-3 font-medium">{isZh ? "应用" : "App"}</th>
+            <table className="w-full border-collapse text-left text-xs tabular-nums">
+              <thead className="sticky top-0 z-10 bg-popover text-2xs text-muted-foreground">
+                <tr className="border-b border-border">
+                  <th className="py-2 pr-3 font-medium">{desktopText(isZh, "Model")}</th>
+                  <th className="py-2 pr-3 font-medium">{desktopText(isZh, "App")}</th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "请求数" : "Reqs"}
+                    {desktopText(isZh, "Reqs")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "成功率" : "Success"}
+                    {desktopText(isZh, "Success")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "真实消耗" : "Tokens"}
+                    {desktopText(isZh, "Tokens")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "新增输入" : "New in"}
+                    {desktopText(isZh, "New in")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "输出" : "Out"}
+                    {desktopText(isZh, "Out")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "命中率" : "Hit rate"}
+                    {desktopText(isZh, "Hit rate")}
                   </th>
                   <th className="py-2 px-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "平均速度" : "Avg speed"}
+                    {desktopText(isZh, "Avg speed")}
                   </th>
                   <th className="py-2 pl-2.5 text-right font-medium whitespace-nowrap">
-                    {isZh ? "首字" : "TTFT"}
+                    {desktopText(isZh, "TTFT")}
                   </th>
                 </tr>
               </thead>
@@ -908,12 +874,17 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
                 {(snapshot?.models ?? []).map((entry) => (
                   <tr
                     key={entry.model}
-                    className="border-b border-black/5 transition-colors hover:bg-[var(--sb-hover-bg)] dark:border-white/5"
+                    className="border-b border-border/50 transition-colors hover:bg-accent/50"
                   >
-                    <td className="max-w-[260px] py-2.5 pr-3">
-                      <span className="block truncate font-mono text-[12px]" title={entry.model}>
-                        {entry.model}
-                      </span>
+                    <td className="max-w-64 py-2.5 pr-3">
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={<span className="block truncate font-mono text-xs" />}
+                        >
+                          {entry.model}
+                        </TooltipTrigger>
+                        <TooltipPopup>{entry.model}</TooltipPopup>
+                      </Tooltip>
                     </td>
                     <td className="py-2.5 pr-3">
                       <div className="flex flex-wrap gap-1">
@@ -921,7 +892,7 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
                           <span
                             key={a}
                             className={cn(
-                              "inline-flex items-center rounded px-1.5 py-0.5 text-[10.5px] font-medium",
+                              "inline-flex items-center rounded px-1.5 py-0.5 text-3xs font-medium",
                               appBadgeColor(a),
                             )}
                           >
@@ -944,17 +915,17 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
                       {formatCompactTokensCount(entry.outputTokens)}
                     </td>
                     <td className="py-2.5 px-2.5 text-right">
-                      {entry.cacheHitRate !== null ? `${entry.cacheHitRate.toFixed(1)}%` : "—"}
+                      {entry.cacheHitRate !== null ? `${entry.cacheHitRate.toFixed(1)}%` : "–"}
                     </td>
                     <td className="py-2.5 px-2.5 text-right">
                       {entry.avgTokensPerSecond !== null
                         ? formatCcSwitchRate(entry.avgTokensPerSecond)
-                        : "—"}
+                        : "–"}
                     </td>
                     <td className="py-2.5 pl-2.5 text-right">
                       {entry.medianFirstTokenMs !== null
                         ? formatCcSwitchTtft(entry.medianFirstTokenMs)
-                        : "—"}
+                        : "–"}
                     </td>
                   </tr>
                 ))}
@@ -965,21 +936,23 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
 
         {/* Footer / Pagination */}
         {activeTab === "logs" && snapshot && snapshot.totalCount > 0 ? (
-          <div className="flex shrink-0 items-center justify-between border-t border-black/8 px-5 py-2.5 text-[12px] text-[var(--sb-text-secondary)] tabular-nums dark:border-white/8">
+          <div className="flex shrink-0 items-center justify-between border-t border-border px-5 py-2.5 text-xs text-muted-foreground tabular-nums">
             <span>
-              {isZh
-                ? `共 ${snapshot.totalCount.toLocaleString()} 条请求记录（不含成本明细）`
-                : `${snapshot.totalCount.toLocaleString()} request logs (excluding cost breakdown)`}
+              {desktopText(
+                isZh,
+                "{value} request logs (excluding cost breakdown)",
+                snapshot.totalCount.toLocaleString(),
+              )}
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={snapshot.page <= 1 || loading}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-black/10 bg-white px-2 text-[12px] transition-colors hover:bg-[var(--sb-hover-bg)] disabled:cursor-default disabled:opacity-40 dark:border-white/10 dark:bg-[#2a2a2a]"
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 text-xs transition-colors hover:bg-accent disabled:cursor-default disabled:opacity-40"
               >
                 <ChevronLeftIcon className="size-3.5" strokeWidth={1.5} />
-                <span>{isZh ? "上一页" : "Prev"}</span>
+                <span>{desktopText(isZh, "Prev")}</span>
               </button>
               <span>
                 {snapshot.page} / {snapshot.totalPages}
@@ -988,9 +961,9 @@ function LocalCcSwitchLogsDialog({ initialAppType }: { readonly initialAppType: 
                 type="button"
                 disabled={snapshot.page >= snapshot.totalPages || loading}
                 onClick={() => setPage((p) => Math.min(snapshot.totalPages, p + 1))}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-black/10 bg-white px-2 text-[12px] transition-colors hover:bg-[var(--sb-hover-bg)] disabled:cursor-default disabled:opacity-40 dark:border-white/10 dark:bg-[#2a2a2a]"
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 text-xs transition-colors hover:bg-accent disabled:cursor-default disabled:opacity-40"
               >
-                <span>{isZh ? "下一页" : "Next"}</span>
+                <span>{desktopText(isZh, "Next")}</span>
                 <ChevronRightIcon className="size-3.5" strokeWidth={1.5} />
               </button>
             </div>

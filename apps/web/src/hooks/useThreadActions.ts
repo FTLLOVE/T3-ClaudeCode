@@ -41,7 +41,10 @@ import { announce } from "../lib/announce";
 import { m } from "../i18n/messages";
 import { LOCAL_CUSTOM_DESKTOP } from "../localCustom";
 import { readLocalApi } from "../localApi";
-import { clearSidebarCompletionAcknowledgment } from "../components/sidebar/sidebarLocalCompletion";
+import {
+  clearSidebarCompletionAcknowledgment,
+  markAgentUnread,
+} from "../components/sidebar/sidebarLocalCompletion";
 import {
   readDelegatedUnderParent,
   readEnvironmentServerConfigLoaded,
@@ -235,7 +238,10 @@ function useMarkThreadUnread() {
   const markThreadUnreadLocal = useUiStateStore((state) => state.markThreadUnread);
   return (target: ScopedThreadRef) => {
     if (LOCAL_CUSTOM_DESKTOP) {
-      clearSidebarCompletionAcknowledgment(scopedThreadKey(target));
+      const shell = readThreadShell(target);
+      if (shell && markAgentUnread(shell)) {
+        if (!shell.latestRun) return;
+      } else clearSidebarCompletionAcknowledgment(scopedThreadKey(target));
     }
     if (readEnvironmentServerConfigLoaded(target.environmentId)) {
       void markThreadUnreadMutation({

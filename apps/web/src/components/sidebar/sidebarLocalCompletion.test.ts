@@ -1,10 +1,17 @@
-import { MessageId, RunId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { localSidebarThreadKey, buildLocalSidebarHierarchy } from "./localSidebarHierarchy";
+import { MessageId, RunId, NodeId, ThreadId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { makeThreadFixture } from "../../test-fixtures";
 import type { SidebarThreadSummary } from "../../types";
 import {
   acknowledgeSidebarCompletion,
+  acknowledgeAgents,
+  agentStage,
+  markAgentUnread,
+  threadCompletionKey,
+  hasPendingCompletion,
   canAcknowledgeSidebarCompletionFromContent,
   clearSidebarCompletionAcknowledgment,
   isContentAcknowledgePointerEvent,
@@ -113,12 +120,12 @@ describe("canAcknowledgeSidebarCompletionFromContent", () => {
       }),
     ).toBe(false);
 
-    expect(
-      canAcknowledgeSidebarCompletionFromContent({ ...base, hasPendingApprovals: true }),
-    ).toBe(false);
-    expect(
-      canAcknowledgeSidebarCompletionFromContent({ ...base, hasPendingUserInput: true }),
-    ).toBe(false);
+    expect(canAcknowledgeSidebarCompletionFromContent({ ...base, hasPendingApprovals: true })).toBe(
+      false,
+    );
+    expect(canAcknowledgeSidebarCompletionFromContent({ ...base, hasPendingUserInput: true })).toBe(
+      false,
+    );
     expect(
       canAcknowledgeSidebarCompletionFromContent({
         ...base,
@@ -184,18 +191,14 @@ describe("acknowledgeSidebarCompletion and clearSidebarCompletionAcknowledgment"
     try {
       expect(readSidebarCompletionAcknowledgment(threadKey)).toBeNull();
       expect(acknowledgeSidebarCompletion(threadKey, run1)).toBe(true);
-      expect(readSidebarCompletionAcknowledgment(threadKey)).toBe(
-        localSidebarCompletionKey(run1),
-      );
+      expect(readSidebarCompletionAcknowledgment(threadKey)).toBe(localSidebarCompletionKey(run1));
       expect(onChange).toHaveBeenCalledTimes(1);
 
       expect(acknowledgeSidebarCompletion(threadKey, run1)).toBe(false);
       expect(onChange).toHaveBeenCalledTimes(1);
 
       expect(acknowledgeSidebarCompletion(threadKey, run2)).toBe(true);
-      expect(readSidebarCompletionAcknowledgment(threadKey)).toBe(
-        localSidebarCompletionKey(run2),
-      );
+      expect(readSidebarCompletionAcknowledgment(threadKey)).toBe(localSidebarCompletionKey(run2));
       expect(onChange).toHaveBeenCalledTimes(2);
 
       expect(clearSidebarCompletionAcknowledgment(threadKey)).toBe(true);
@@ -213,23 +216,108 @@ describe("acknowledgeSidebarCompletion and clearSidebarCompletionAcknowledgment"
 
 describe("isContentAcknowledgePointerEvent", () => {
   it("allows primary left/right mouse and touch pointers while ignoring middle/auxiliary buttons", () => {
-    expect(isContentAcknowledgePointerEvent({ isPrimary: true, pointerType: "mouse", button: 0 })).toBe(
-      true,
-    );
-    expect(isContentAcknowledgePointerEvent({ isPrimary: true, pointerType: "mouse", button: 2 })).toBe(
-      true,
-    );
-    expect(isContentAcknowledgePointerEvent({ isPrimary: true, pointerType: "touch", button: 0 })).toBe(
-      true,
-    );
-    expect(isContentAcknowledgePointerEvent({ isPrimary: true, pointerType: "mouse", button: 1 })).toBe(
-      false,
-    );
-    expect(isContentAcknowledgePointerEvent({ isPrimary: true, pointerType: "mouse", button: 3 })).toBe(
-      false,
-    );
-    expect(isContentAcknowledgePointerEvent({ isPrimary: false, pointerType: "touch", button: 0 })).toBe(
-      false,
-    );
+    expect(
+      isContentAcknowledgePointerEvent({ isPrimary: true, pointerType: "mouse", button: 0 }),
+    ).toBe(true);
+    expect(
+      isContentAcknowledgePointerEvent({ isPrimary: true, pointerType: "mouse", button: 2 }),
+    ).toBe(true);
+    expect(
+      isContentAcknowledgePointerEvent({ isPrimary: true, pointerType: "touch", button: 0 }),
+    ).toBe(true);
+    expect(
+      isContentAcknowledgePointerEvent({ isPrimary: true, pointerType: "mouse", button: 1 }),
+    ).toBe(false);
+    expect(
+      isContentAcknowledgePointerEvent({ isPrimary: true, pointerType: "mouse", button: 3 }),
+    ).toBe(false);
+    expect(
+      isContentAcknowledgePointerEvent({ isPrimary: false, pointerType: "touch", button: 0 }),
+    ).toBe(false);
   });
+});
+
+it("acknowledges nested completed agents once, isolating branches, manual unread and newer native rounds", () => {
+  installWindowStorage();
+  const parent = makeThreadFixture();
+  const child = (name: string, owner = parent.id) =>
+    makeThreadFixture({
+      id: ThreadId.make(name),
+      runtime: null,
+      latestRun: createCompletedRun(),
+      lineage: { rootThreadId: parent.id, parentThreadId: owner, relationshipToParent: "subagent" },
+    });
+  const agent = child("agent");
+  const nested = child("nested", agent.id);
+  const native = {
+    ...child("native"),
+    latestRun: null,
+    source: {
+      ...parent.source,
+      subagentRoot: {
+        id: NodeId.make("node-1"),
+        status: "completed" as const,
+        startedAt: null,
+        completedAt: DateTime.makeUnsafe(RECENT_COMPLETED_AT),
+      },
+    },
+  };
+  const fork = {
+    ...child("fork"),
+    lineage: { ...agent.lineage, relationshipToParent: "fork" as const },
+  };
+  const blocked = { ...child("blocked"), hasPendingApprovals: true };
+  const failure = { ...child("failed"), latestRun: createCompletedRun({ status: "failed" }) };
+  const agents = buildLocalSidebarHierarchy([
+    parent,
+    agent,
+    nested,
+    native,
+    fork,
+    child("fork-child", fork.id),
+    blocked,
+    failure,
+  ]).agentsOf(localSidebarThreadKey(parent));
+  expect(agents).toEqual([agent, native, blocked, failure, nested]);
+  const read = (item: SidebarThreadSummary) =>
+    readSidebarCompletionAcknowledgment(localSidebarThreadKey(item));
+  expect(agentStage(blocked)).toBe("attention");
+  expect(agentStage(failure)).toBe("failed");
+  const change = vi.fn();
+  const unsubscribe = subscribeSidebarCompletionAcknowledgments(change);
+  try {
+    acknowledgeAgents(agents);
+    expect(change).toHaveBeenCalledTimes(1);
+    for (const item of [agent, native, nested]) expect(read(item)).toBe(threadCompletionKey(item));
+    for (const item of [blocked, failure, fork]) expect(read(item)).toBeNull();
+    acknowledgeAgents(agents);
+    expect(change).toHaveBeenCalledTimes(1);
+    markAgentUnread(native);
+    acknowledgeAgents(agents);
+    expect(hasPendingCompletion(native, read(native))).toBe(true);
+    acknowledgeAgents(agents, true);
+    expect(hasPendingCompletion(native, read(native))).toBe(false);
+    const newer = {
+      ...native,
+      source: {
+        ...native.source,
+        subagentRoot: { ...native.source.subagentRoot, id: NodeId.make("node-2") },
+      },
+    };
+    expect(hasPendingCompletion(newer, read(newer))).toBe(true);
+    expect(hasPendingCompletion({ ...newer, lastVisitedAt: RECENT_COMPLETED_AT }, null)).toBe(
+      false,
+    );
+    expect(
+      agentStage({
+        ...newer,
+        source: {
+          ...newer.source,
+          subagentRoot: { ...newer.source.subagentRoot, status: "running", completedAt: null },
+        },
+      }),
+    ).toBe("working");
+  } finally {
+    unsubscribe();
+  }
 });

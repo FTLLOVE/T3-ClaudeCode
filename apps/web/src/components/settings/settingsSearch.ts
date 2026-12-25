@@ -535,6 +535,12 @@ export const SETTINGS_SEARCH_ITEMS = [
           to: "/settings/chat",
           searchTerms: ["right sidebar steps 右侧栏步骤条 侧边栏 任务进度 task progress"],
         },
+        {
+          id: "local-step-count",
+          title: msg("Show step count"),
+          to: "/settings/chat",
+          searchTerms: ["show step count step counts 显示执行步数 步数 步骤 执行过程"],
+        },
       ] as const)
     : []),
   {

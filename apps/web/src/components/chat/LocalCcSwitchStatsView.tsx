@@ -621,7 +621,7 @@ export function ThreadDetailsSpeed({
   const locale = useLocale();
   const isZh = isZhLocale(locale);
   const [range, setRange] = useState<LocalCcSwitchTimeRange>(() => readStoredRange());
-  const ccSwitchMetrics = useLocalCcSwitchMetrics({
+  const { snapshot: ccSwitchMetrics } = useLocalCcSwitchMetrics({
     selectedProvider,
     model,
     isRunning,

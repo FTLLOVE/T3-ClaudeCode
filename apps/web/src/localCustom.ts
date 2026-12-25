@@ -44,6 +44,15 @@ export function useLocalReplyStyle() {
   return useLocalStorage("t3:local-custom:reply-style", DEFAULT_LOCAL_REPLY_STYLE, replyStyles);
 }
 
+export const DEFAULT_LOCAL_SHOW_STEP_COUNT = false;
+export function useLocalShowStepCount() {
+  return useLocalStorage(
+    "t3:local-custom:show-step-count",
+    DEFAULT_LOCAL_SHOW_STEP_COUNT,
+    Schema.Boolean,
+  );
+}
+
 export function useLocalGreetingName() {
   return useLocalStorage("t3:local-custom:greeting-name", "", Schema.String);
 }

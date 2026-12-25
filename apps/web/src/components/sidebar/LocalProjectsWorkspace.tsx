@@ -31,6 +31,7 @@ import {
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
+import { useLocalProjectsWorkspaceStore } from "./localProjectsWorkspaceStore";
 
 import { cn } from "~/lib/utils";
 import { useIsZhLocale } from "../../localCustomI18n";
@@ -87,39 +88,13 @@ function writeStoredProjectMeta(next: Record<string, LocalProjectMeta>) {
   } catch {}
 }
 
-interface LocalProjectsWorkspaceState {
-  readonly open: boolean;
-  readonly selectedProjectKey: string | null;
-  readonly createDialogOpen: boolean;
-  readonly editingProjectKey: string | null;
+interface ProjectMetadata {
   readonly metaByKey: Record<string, LocalProjectMeta>;
-  readonly openWorkspace: (projectKey?: string | null) => void;
-  readonly closeWorkspace: () => void;
-  readonly toggleWorkspace: () => void;
-  readonly selectProject: (projectKey: string | null) => void;
-  readonly openCreateDialog: (editingProjectKey?: string | null) => void;
-  readonly closeCreateDialog: () => void;
   readonly setProjectDescription: (keys: readonly string[], description: string) => void;
 }
 
-export const useLocalProjectsWorkspaceStore = create<LocalProjectsWorkspaceState>((set) => ({
-  open: false,
-  selectedProjectKey: null,
-  createDialogOpen: false,
-  editingProjectKey: null,
+const useProjectMetadata = create<ProjectMetadata>((set) => ({
   metaByKey: typeof window !== "undefined" ? readStoredProjectMeta() : {},
-  openWorkspace: (projectKey = null) => set({ open: true, selectedProjectKey: projectKey ?? null }),
-  closeWorkspace: () => set({ open: false, selectedProjectKey: null }),
-  toggleWorkspace: () =>
-    set((state) =>
-      state.open && state.selectedProjectKey === null
-        ? { open: false, selectedProjectKey: null }
-        : { open: true, selectedProjectKey: null },
-    ),
-  selectProject: (projectKey) => set({ open: true, selectedProjectKey: projectKey }),
-  openCreateDialog: (editingProjectKey = null) =>
-    set({ createDialogOpen: true, editingProjectKey }),
-  closeCreateDialog: () => set({ createDialogOpen: false, editingProjectKey: null }),
   setProjectDescription: (keys, description) =>
     set((state) => {
       const trimmed = description.trim();
@@ -214,14 +189,12 @@ export function LocalProjectsWorkspace({
   const { handleNewThread } = useHandleNewThread();
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
   const { updateProjectGroup } = useProjectGroupUpdate();
-  const metaByKey = useLocalProjectsWorkspaceStore((state) => state.metaByKey);
+  const metaByKey = useProjectMetadata((state) => state.metaByKey);
   const selectedProjectKey = useLocalProjectsWorkspaceStore((state) => state.selectedProjectKey);
   const selectProject = useLocalProjectsWorkspaceStore((state) => state.selectProject);
   const closeWorkspace = useLocalProjectsWorkspaceStore((state) => state.closeWorkspace);
   const openCreateDialog = useLocalProjectsWorkspaceStore((state) => state.openCreateDialog);
-  const setProjectDescription = useLocalProjectsWorkspaceStore(
-    (state) => state.setProjectDescription,
-  );
+  const setProjectDescription = useProjectMetadata((state) => state.setProjectDescription);
   const setSidebarProjectScopeKeys = useUiStateStore((state) => state.setSidebarProjectScopeKeys);
   const sidebarSortOrder = useClientSettings((settings) => settings.sidebarProjectSortOrder);
 
@@ -1041,22 +1014,11 @@ export function LocalProjectsWorkspace({
   );
 }
 
-/**
- * Claude Code Desktop "Create a project" modal dialog (exact match with Screenshot 3).
- */
-export function LocalCreateProjectDialogHost() {
-  const createDialogOpen = useLocalProjectsWorkspaceStore((state) => state.createDialogOpen);
-  const editingProjectKey = useLocalProjectsWorkspaceStore((state) => state.editingProjectKey);
-  if (!createDialogOpen) return null;
-  return (
-    <LocalCreateProjectDialog
-      key={editingProjectKey ?? "new"}
-      editingProjectKey={editingProjectKey}
-    />
-  );
-}
-
-function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: string | null }) {
+export function LocalCreateProjectDialog({
+  editingProjectKey,
+}: {
+  editingProjectKey: string | null;
+}) {
   const gt = useGT();
   const isZh = useIsZhLocale();
   const projectGroups = useSidebarProjectGroups();
@@ -1068,12 +1030,10 @@ function LocalCreateProjectDialog({ editingProjectKey }: { editingProjectKey: st
     reportFailure: false,
   });
   const { updateProjectGroup } = useProjectGroupUpdate();
-  const metaByKey = useLocalProjectsWorkspaceStore((state) => state.metaByKey);
+  const metaByKey = useProjectMetadata((state) => state.metaByKey);
   const closeCreateDialog = useLocalProjectsWorkspaceStore((state) => state.closeCreateDialog);
   const selectProject = useLocalProjectsWorkspaceStore((state) => state.selectProject);
-  const setProjectDescription = useLocalProjectsWorkspaceStore(
-    (state) => state.setProjectDescription,
-  );
+  const setProjectDescription = useProjectMetadata((state) => state.setProjectDescription);
 
   const editingGroup = editingProjectKey
     ? (projectGroups.find((group) => group.projectKey === editingProjectKey) ?? null)

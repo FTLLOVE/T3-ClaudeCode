@@ -1,13 +1,14 @@
 import type { ServerProvider, ServerProviderUsageWindow } from "@t3tools/contracts";
 import { antigravityWindowLimitsModel } from "@t3tools/shared/usageLimits";
 
-import { isActiveLocaleZh } from "../../localCustomI18n";
+import { desktopText, isActiveLocaleZh } from "../../localCustomI18n";
 
 export interface LocalComposerQuotaGroup {
   readonly id: string;
   readonly kind: "gpt" | "gemini" | "other";
   readonly label: string;
   readonly checkedAt?: string | undefined;
+  readonly claudeWindows?: readonly ServerProviderUsageWindow[];
   readonly windows: readonly ServerProviderUsageWindow[];
 }
 
@@ -56,17 +57,14 @@ function quotaWindows(provider: ServerProvider, model?: string, gemini = false) 
 }
 
 function geminiGroup(provider: ServerProvider, model?: string): LocalComposerQuotaGroup {
+  const isZh = isActiveLocaleZh();
   const account =
     provider.displayName?.trim() ||
-    (isLocalAgy(provider)
-      ? isActiveLocaleZh()
-        ? "旧 CLI (agy)"
-        : "Legacy CLI (agy)"
-      : String(provider.instanceId));
+    (isLocalAgy(provider) ? desktopText(isZh, "Legacy CLI (agy)") : String(provider.instanceId));
   return {
     id: provider.instanceId,
     kind: "gemini",
-    label: `Gemini · ${account}`,
+    label: desktopText(isZh, "Gemini · {value}", account),
     checkedAt: provider.usageLimits?.checkedAt,
     windows: quotaWindows(provider, model, model === undefined),
   };
@@ -77,18 +75,20 @@ export function resolveLocalComposerQuotaGroups(
   selectedProvider: ServerProvider | null,
   model: string | null,
 ): LocalComposerQuotaGroup[] {
-  const codex = providers.filter((provider) => provider.driver === "codex");
-  const gptProvider =
-    (selectedProvider?.driver === "codex" &&
-    quotaWindows(selectedProvider, model ?? undefined).length > 0
-      ? selectedProvider
-      : codex.find((provider) => quotaWindows(provider).length > 0)) ?? null;
-  const gptWindows = gptProvider
-    ? quotaWindows(
-        gptProvider,
-        gptProvider === selectedProvider ? (model ?? undefined) : undefined,
-      )
-    : [];
+  const selectedCodex = selectedProvider?.driver === "codex" ? selectedProvider : null;
+  const selectedWindows = selectedCodex ? quotaWindows(selectedCodex, model ?? undefined) : [];
+  let gptProvider = selectedCodex;
+  let gptWindows = selectedWindows;
+  if (selectedWindows.length === 0) {
+    for (const provider of providers) {
+      if (provider.driver !== "codex") continue;
+      const windows = quotaWindows(provider);
+      if (!windows.length) continue;
+      gptProvider = provider;
+      gptWindows = provider === selectedCodex ? selectedWindows : windows;
+      break;
+    }
+  }
   const groups: LocalComposerQuotaGroup[] = [];
   if (gptWindows.length > 0) {
     groups.push({
@@ -132,6 +132,15 @@ export function resolveLocalThreadQuotaGroups(
     ...providers
       .filter((provider) => provider.enabled && isAntigravity(provider))
       .toSorted((left, right) => Number(isLocalAgy(left)) - Number(isLocalAgy(right)))
-      .map((provider) => geminiGroup(provider)),
+      .map((provider) => {
+        const limits = provider.usageLimits;
+        // 新版 Claude 与 GPT 共用 3p 额度，旧版单独上报 Claude。
+        const claudeWindows = limits?.unavailable
+          ? []
+          : (limits?.windows ?? [])
+              .filter(({ id }) => id.startsWith("3p-") || id.startsWith("claude-"))
+              .sort((a, b) => Number(a.kind === "weekly") - Number(b.kind === "weekly"));
+        return { ...geminiGroup(provider), claudeWindows };
+      }),
   ];
 }

@@ -54,6 +54,8 @@ export interface TimelineRowSharedState {
     | undefined;
   citationRequest: AssistantCitationTarget | null;
   /** Absent hides "Reply", as in the guest view. */
+  jumpToRow?: (id: string) => void;
+  onSideDraft?: ((draft: string) => Promise<boolean>) | undefined;
   onReplyToResponse: ((response: ResponseContextRecord) => boolean) | undefined;
   listRef: React.RefObject<LegendListRef | null>;
   timestampFormat: TimestampFormat;
@@ -142,6 +144,7 @@ export interface WorkGroupViewedImage {
 }
 
 export const WorkGroupViewCtx = createContext<{
+  lastEntryId: string | undefined;
   state: WorkGroupViewState;
   readDirectories?: ReadonlyMap<string, string> | undefined;
   viewedImages: ReadonlyArray<WorkGroupViewedImage>;

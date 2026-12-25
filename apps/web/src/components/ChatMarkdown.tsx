@@ -202,8 +202,11 @@ import { textDirection } from "~/textDirection";
 import { useOpenLink } from "../browser/useOpenLink";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
+import { LOCAL_CUSTOM_DESKTOP } from "../localCustom";
 import {
   isBrowserPreviewFile,
+  isHtmlPreviewFile,
+  openFileInExternalBrowser,
   openFileInPreview,
   openUrlInPreview,
   BrowserPreviewUnavailableError,
@@ -798,8 +801,18 @@ function useChatMarkdownState({
       return result;
     });
   };
-  const openMarkdownFileInPreview = (path: string) => {
+  const openMarkdownFileInPreview = (path: string, absolutePath?: string) => {
     const preparedConnection = threadRef ? readPreparedConnection(threadRef.environmentId) : null;
+    if (LOCAL_CUSTOM_DESKTOP) {
+      return openFileInExternalBrowser({
+        threadRef,
+        filePath: isClientHost && absolutePath ? absolutePath : path,
+        workspaceRoot: cwd,
+        httpBaseUrl: preparedConnection?.httpBaseUrl,
+        isLocalHost: isClientHost,
+        createAssetUrl,
+      });
+    }
     if (!threadRef || !canOperatePreview || preparedConnection === null) {
       return Promise.resolve(
         AsyncResult.failure<void, BrowserPreviewUnavailableError>(
@@ -948,6 +961,7 @@ function useChatMarkdownState({
 
     return (
       <MarkdownFileLink
+        cwd={cwd}
         environmentId={environmentId}
         href={fileLinkMeta.targetPath}
         targetPath={fileLinkMeta.targetPath}
@@ -1006,12 +1020,22 @@ function useChatMarkdownState({
         }
         revealLabel={revealInFileManagerLabel}
         onOpenInBrowser={
-          threadRef &&
-          canOperatePreview &&
-          isPreviewAvailableFor(threadRef.environmentId) &&
-          isBrowserPreviewFile(fileLinkMeta.filePath)
-            ? () => openMarkdownFileInPreview(fileLinkMeta.filePath)
-            : undefined
+          LOCAL_CUSTOM_DESKTOP && isHtmlPreviewFile(fileLinkMeta.filePath)
+            ? async () =>
+                openMarkdownFileInPreview(
+                  fileLinkMeta.filePath,
+                  (await resolveHostPath()).absolutePath,
+                )
+            : threadRef &&
+                canOperatePreview &&
+                isPreviewAvailableFor(threadRef.environmentId) &&
+                isBrowserPreviewFile(fileLinkMeta.filePath)
+              ? async () =>
+                  openMarkdownFileInPreview(
+                    fileLinkMeta.filePath,
+                    LOCAL_CUSTOM_DESKTOP ? (await resolveHostPath()).absolutePath : undefined,
+                  )
+              : undefined
         }
       />
     );
@@ -1921,7 +1945,7 @@ const MarkdownSource = memo(function MarkdownSource({
         components: CHAT_MARKDOWN_COMPONENTS,
         urlTransform: markdownUrlTransform,
       });
-  const element = render(text);
+  const element = shared ? render(text) : render.parse(text);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Caching during render would make React Compiler rebuild the element when `cache` flips.
   useEffect(() => {
     if (shared && cache) render.remember(text, element);

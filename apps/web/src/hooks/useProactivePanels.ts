@@ -8,7 +8,9 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import type { TurnDiffSummary } from "../types";
+import type { TimelineEntry } from "../session-logic";
 import {
+  extractProactiveDocumentPath,
   observeProactivePanelUserChoice,
   resolveProactiveTurnDiffAction,
   shouldOpenProactivePullRequest,
@@ -29,11 +31,14 @@ export function useProactivePanels(input: {
   // Null for drafts and while the thread is unavailable.
   readonly threadRef: ScopedThreadRef | null;
   readonly enabled: boolean;
+  readonly proactiveDocumentsEnabled?: boolean;
   readonly settingsHydrated: boolean;
   readonly threadDetailLoading: boolean;
   readonly runningTurnId: RunId | null;
   readonly latestRun: { readonly runId: RunId; readonly status: string } | null;
   readonly latestRunSettled: boolean;
+  readonly timelineEntries?: ReadonlyArray<TimelineEntry>;
+  readonly workspaceRoot?: string | undefined;
   readonly turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   readonly isGitRepo: boolean | undefined;
   readonly linkedPullRequest: ThreadLinkedPullRequest | null;
@@ -48,11 +53,14 @@ export function useProactivePanels(input: {
   const {
     threadRef,
     enabled: proactivePanelsEnabledSetting,
+    proactiveDocumentsEnabled = false,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
     runningTurnId: activeRunningTurnId,
     latestRun: activeLatestRun,
     latestRunSettled,
+    timelineEntries,
+    workspaceRoot,
     turnDiffSummaries,
     isGitRepo,
     linkedPullRequest: linkedThreadPullRequest,
@@ -67,12 +75,18 @@ export function useProactivePanels(input: {
   const proactivePanelObservationRef = useRef<ReturnType<
     typeof observeProactivePanelUserChoice
   > | null>(null);
+  const observedDocumentRef = useRef<{
+    readonly threadKey: string;
+    readonly initialized: boolean;
+    readonly openedKey: string | null;
+  } | null>(null);
   const threadKey = threadRef ? scopedThreadKey(threadRef) : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens proactive surfaces in the right panel store as runs and linked PRs change
   useEffect(() => {
     if (threadKey === null || threadRef === null) {
       proactivePanelObservationRef.current = null;
+      observedDocumentRef.current = null;
       return;
     }
     const panels = useRightPanelStore.getState();
@@ -144,6 +158,52 @@ export function useProactivePanels(input: {
     }
     if (threadDetailLoading) return;
 
+    // 表格、Word、PPT、PDF 等富文档产物在生成时自动展开右侧预览分栏（忽略历史会话旧文档）。
+    const documentTurnId =
+      activeRunningTurnId ?? (latestRunSettled ? (activeLatestRun?.runId ?? null) : null);
+    const detectedDocumentPath =
+      proactiveDocumentsEnabled && timelineEntries && documentTurnId !== null
+        ? extractProactiveDocumentPath({
+            timelineEntries,
+            runId: documentTurnId,
+            workspaceRoot,
+          })
+        : null;
+    const documentKey =
+      detectedDocumentPath !== null && documentTurnId !== null
+        ? `${documentTurnId}:${detectedDocumentPath}`
+        : null;
+    const previousDoc =
+      observedDocumentRef.current?.threadKey === threadKey ? observedDocumentRef.current : null;
+    let openedDocumentForTurn = false;
+    if (previousDoc === null || !previousDoc.initialized) {
+      // 首次进入历史会话时把已完成的旧文档记为已观察；若该会话正在运行，则允许立即自动展开。
+      const shouldSkipInitial = activeRunningTurnId === null;
+      observedDocumentRef.current = {
+        threadKey,
+        initialized: true,
+        openedKey: shouldSkipInitial ? documentKey : null,
+      };
+    }
+    if (
+      proactiveDocumentsEnabled &&
+      detectedDocumentPath !== null &&
+      documentKey !== null &&
+      observedDocumentRef.current?.openedKey !== documentKey
+    ) {
+      observedDocumentRef.current = {
+        threadKey,
+        initialized: true,
+        openedKey: documentKey,
+      };
+      openedDocumentForTurn = panels.openProactive(
+        threadRef,
+        { kind: "file", relativePath: detectedDocumentPath },
+        userActionRevision,
+        true,
+      );
+    }
+
     const settledTurnId = latestRunSettled ? (activeLatestRun?.runId ?? null) : null;
     const newlyCompletedTurnId = shouldOpenProactiveTurnDiff({
       previousRunningTurnId,
@@ -155,6 +215,11 @@ export function useProactivePanels(input: {
       : null;
     const eligibleCompletion =
       proactivePanelsEnabled &&
+      !openedDocumentForTurn &&
+      !(
+        newlyCompletedTurnId !== null &&
+        observedDocumentRef.current?.openedKey?.startsWith(`${newlyCompletedTurnId}:`)
+      ) &&
       newlyCompletedTurnId !== null &&
       !(
         proactivePullRequestsKey !== null &&
@@ -197,6 +262,7 @@ export function useProactivePanels(input: {
     latestRunSettled,
     linkedThreadPullRequest,
     onDiffPanelOpen,
+    proactiveDocumentsEnabled,
     proactivePanelsEnabledSetting,
     proactivePullRequestsKey,
     pullRequestsCapabilityKnown,
@@ -205,7 +271,9 @@ export function useProactivePanels(input: {
     threadDetailLoading,
     threadKey,
     threadRef,
+    timelineEntries,
     turnDiffSummaries,
     visiblePullRequestCount,
+    workspaceRoot,
   ]);
 }

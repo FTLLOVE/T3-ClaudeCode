@@ -1,3 +1,8 @@
+import type { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
+import { isSidebarAgent } from "./localSidebarHierarchy";
+import { desktopText, useIsZhLocale } from "../../localCustomI18n";
+import { AgentPreview } from "./AgentPreview";
+import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { LocalSidebarStatusGlyph, useLocalSidebarGroupStatus } from "./LocalSidebarSection";
 import { useAtomMount } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -144,7 +149,9 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import {
   ACKNOWLEDGED_COMPLETION_SCHEMA,
   canAcknowledgeSidebarCompletionFromContent,
-  localSidebarCompletionKey,
+  agentStage,
+  threadCompletionKey,
+  hasPendingCompletion,
   sidebarCompletionStorageKey,
 } from "./sidebarLocalCompletion";
 
@@ -282,6 +289,7 @@ function todoProgressLabel(todo: SidebarThreadSummary["todoProgress"], resolve: 
 
 function SidebarThreadTooltip({
   thread,
+  agentPreview,
   project,
   projectDisplayName,
   environmentLabel,
@@ -295,6 +303,7 @@ function SidebarThreadTooltip({
   terminalStatus,
   terminalProcessCount,
 }: {
+  agentPreview?: ReactNode;
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
   projectDisplayName: string | null;
@@ -320,8 +329,18 @@ function SidebarThreadTooltip({
   const gt = useGT();
   const m = useMessages();
   const taskProgress = todoProgressLabel(thread.todoProgress, m);
+  const Popup = agentPreview ? PreviewCardPopup : ThreadHoverCardPopup;
   return (
-    <ThreadHoverCardPopup side="right" align="start" sideOffset={4}>
+    <Popup
+      side="right"
+      align="start"
+      sideOffset={agentPreview ? 0 : 4}
+      className={
+        agentPreview
+          ? "max-h-(--available-height) w-80 max-w-full overflow-y-auto overscroll-contain px-2 py-1 text-left"
+          : undefined
+      }
+    >
       <ThreadHoverCard
         title={thread.title}
         footer={
@@ -332,6 +351,7 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
+        {agentPreview}
         {taskProgress ? (
           <div className="flex min-w-0 items-start gap-2 text-foreground/75">
             <ListTodoIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-muted-foreground" />
@@ -426,7 +446,7 @@ function SidebarThreadTooltip({
           </div>
         ) : null}
       </ThreadHoverCard>
-    </ThreadHoverCardPopup>
+    </Popup>
   );
 }
 
@@ -624,6 +644,8 @@ type SidebarThreadRowProps = {
           expanded: boolean;
           onToggle: () => void;
           hiddenThreads: readonly SidebarThreadSummary[];
+          agents: readonly SidebarThreadSummary[];
+          hiddenCount: number;
         } | null;
       }
     | undefined;
@@ -826,8 +848,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ACKNOWLEDGED_COMPLETION_SCHEMA,
   );
   const completedRun = thread.latestRun?.status === "completed" && thread.latestRun.completedAt;
-  const completionKey = LOCAL_CUSTOM_DESKTOP ? localSidebarCompletionKey(thread.latestRun) : null;
-  const showCompletion = completionKey !== null && completionKey !== acknowledgedCompletion;
+  const completionKey = LOCAL_CUSTOM_DESKTOP ? threadCompletionKey(thread) : null;
+  const showCompletion =
+    completionKey !== null && hasPendingCompletion(thread, acknowledgedCompletion);
   const isUnread = LOCAL_CUSTOM_DESKTOP && completedRun ? showCompletion : nativeUnread;
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
@@ -836,6 +859,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
     thread.settledOverride !== "settled";
   const { localLayout } = props;
+  const zh = useIsZhLocale();
+  const agents = localLayout?.disclosure?.agents ?? EMPTY_LOCAL_GROUP_THREADS;
+  const finished = agents.filter((agent) => agentStage(agent) === "completed").length;
+  const total = agents.length;
+  const progress = total ? finished + "/" + total : "";
+  const agent = localLayout && isSidebarAgent(thread) ? agentStage(thread) : null;
   const localGroupStatus = useLocalSidebarGroupStatus(
     localLayout?.disclosure?.hiddenThreads ?? EMPTY_LOCAL_GROUP_THREADS,
   );
@@ -910,7 +939,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         }
                       : null;
   const localCompleted =
-    localLayout && showCompletion && canAcknowledgeSidebarCompletionFromContent(thread);
+    localLayout &&
+    showCompletion &&
+    (agent ? agent === "completed" : canAcknowledgeSidebarCompletionFromContent(thread));
   const completedLabel = gt("Done", { $context: "thread status" });
   const localRowStatus =
     status === "approval" ||
@@ -919,13 +950,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     status === "limited" ||
     thread.hasActionableProposedPlan
       ? "attention"
-      : status === "waiting" && thread.runtime?.status === "running"
-        ? "working"
-        : topStatus?.icon === "working" ||
-            topStatus?.icon === "failed" ||
-            topStatus?.icon === "done"
-          ? topStatus.icon
-          : null;
+      : agent === "failed" || agent === "stopped"
+        ? "failed"
+        : agent === "working" || (status === "waiting" && thread.runtime?.status === "running")
+          ? "working"
+          : topStatus?.icon === "working" ||
+              topStatus?.icon === "failed" ||
+              topStatus?.icon === "done"
+            ? topStatus.icon
+            : null;
   const localStatus =
     localRowStatus === "attention" || localGroupStatus === "attention"
       ? "attention"
@@ -945,13 +978,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       label={
         localStatus === "attention"
           ? gt("Needs attention")
-          : localStatus === "failed"
-            ? gt("Failed", { $context: "thread status" })
-            : localStatus === "completed"
-              ? completedLabel
-              : localStatus === "done"
-                ? gt("Unread")
-                : gt("Working", { $context: "thread status" })
+          : agent === "stopped"
+            ? desktopText(zh, "Stopped")
+            : localStatus === "failed"
+              ? gt("Failed", { $context: "thread status" })
+              : localStatus === "completed"
+                ? completedLabel
+                : localStatus === "done"
+                  ? gt("Unread")
+                  : gt("Working", { $context: "thread status" })
       }
     />
   ) : null;
@@ -981,9 +1016,22 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const isRemote = thread.environmentId !== props.currentEnvironmentId;
   const showsScratchMachine = !checkoutThread.branch && props.scratchMachineLabel !== null;
 
+  const previewActions = useRef<PreviewCardPrimitive.Root.Actions | null>(null);
   const detailsTooltip = (
     <SidebarThreadTooltip
       thread={checkoutThread}
+      agentPreview={
+        total > 0 ? (
+          <AgentPreview
+            agents={agents}
+            parent={thread}
+            onSelect={(event, ref) => {
+              previewActions.current?.close();
+              onThreadClick(event, ref);
+            }}
+          />
+        ) : null
+      }
       project={props.project}
       projectDisplayName={props.projectDisplayName}
       environmentLabel={props.environmentLabel}
@@ -1505,7 +1553,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
     const inFolder = variant === "folder" || multiline;
-    return (
+    const row = (
       <li
         data-thread-item={threadKey}
         data-local-sidebar-depth={localLayout ? Math.min(localLayout.depth, 2) : undefined}
@@ -1522,7 +1570,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           sortable?.isDragging && "relative z-20",
         )}
       >
-        <Tooltip disabled={isRenaming || sortable?.isDragging}>
+        <Tooltip disabled={total > 0 || isRenaming || sortable?.isDragging}>
           <TooltipTrigger
             render={
               <div
@@ -1538,7 +1586,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 }
                 aria-expanded={localLayout?.disclosure?.expanded}
                 data-sidebar-parent={props.navigationParent}
-                aria-label={accessibility.label}
+                aria-label={
+                  total
+                    ? accessibility.label +
+                      " · " +
+                      desktopText(zh, "Agents completed") +
+                      " " +
+                      progress
+                    : accessibility.label
+                }
                 aria-current={accessibility.current}
                 data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
                 aria-busy={isRegeneratingTitle || undefined}
@@ -1575,19 +1631,62 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 </span>
               )}
               {localLayout ? (
-                <span
-                  className="local-sidebar-slot"
-                  data-local-sidebar-leading-slot
-                  aria-hidden={localLayout.disclosure && !localStatusGlyph ? true : undefined}
-                >
-                  {localLayout.disclosure
-                    ? localStatusGlyph
-                    : (localStatusGlyph ?? <span aria-hidden data-local-sidebar-lead-dot />)}
+                <span className="local-sidebar-slot" data-local-sidebar-leading-slot>
+                  {localStatusGlyph ??
+                    (agent === "completed" ? (
+                      <span className="text-muted-foreground" aria-label={completedLabel}>
+                        ✓
+                      </span>
+                    ) : (
+                      <span aria-hidden data-local-sidebar-lead-dot />
+                    ))}
                 </span>
               ) : (
                 draftIndicator
               )}
               {title}
+              {localLayout?.disclosure ? (
+                <button
+                  type="button"
+                  data-sidebar-disclosure
+                  data-sidebar-action-for={threadKey}
+                  data-local-agent-count={total > 0 ? "" : undefined}
+                  aria-label={localLayout.disclosure.expanded ? gt("Collapse") : gt("Expand")}
+                  aria-expanded={localLayout.disclosure.expanded}
+                  onPointerDown={handleActionPointerDown}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    localLayout.disclosure?.onToggle();
+                  }}
+                  className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded px-1 text-xs tabular-nums text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  {total > 0 ? <span>{finished === total ? total : progress}</span> : null}
+                  <ChevronDownIcon
+                    aria-hidden
+                    className={cn(
+                      "size-3 shrink-0 transition-transform duration-150",
+                      !localLayout.disclosure.expanded && "-rotate-90",
+                    )}
+                    strokeWidth={1.6}
+                    absoluteStrokeWidth
+                  />
+                </button>
+              ) : (
+                total > 0 &&
+                (finished < total || localGroupStatus === "unread") && (
+                  <span
+                    data-local-agent-count=""
+                    className="shrink-0 text-xs tabular-nums text-muted-foreground"
+                  >
+                    {finished === total ? "✓ " + total : progress}
+                  </span>
+                )
+              )}
+              {localLayout?.disclosure?.expanded && localLayout.disclosure.hiddenCount > 0 && (
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {desktopText(zh, "Hidden ({value})", localLayout.disclosure.hiddenCount)}
+                </span>
+              )}
               {localLayout ? draftIndicator : null}
               {todoProgress}
               {multiline ? titleLineIcons : null}
@@ -1733,29 +1832,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             </div>
             {multiline ? metaLine : null}
           </TooltipTrigger>
-          {detailsTooltip}
+          {total === 0 ? detailsTooltip : null}
         </Tooltip>
-        {localLayout?.disclosure ? (
-          <button
-            type="button"
-            data-sidebar-disclosure
-            data-sidebar-action-for={threadKey}
-            aria-label={localLayout.disclosure.expanded ? gt("Collapse") : gt("Expand")}
-            aria-expanded={localLayout.disclosure.expanded}
-            onClick={localLayout.disclosure.onToggle}
-            className="local-sidebar-slot cursor-pointer rounded-sm hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            <ChevronDownIcon
-              aria-hidden
-              className={cn(
-                "local-sidebar-chevron",
-                !localLayout.disclosure.expanded && "-rotate-90",
-              )}
-              strokeWidth={1.5}
-              absoluteStrokeWidth
-            />
-          </button>
-        ) : null}
         {localLayout ? (
           <SidebarSessionActions
             threadRef={threadRef}
@@ -1764,6 +1842,24 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           />
         ) : null}
       </li>
+    );
+    if (!total) return row;
+    // The action buttons overlap the row. Keep the whole list item inside the hover target.
+    return (
+      <PreviewCard
+        actionsRef={previewActions}
+        onOpenChange={(open, details) => {
+          if (open && (isRenaming || sortable?.isDragging)) details.cancel();
+        }}
+      >
+        <PreviewCardTrigger
+          render={row}
+          delay={150}
+          closeDelay={200}
+          onPointerDownCapture={() => previewActions.current?.close()}
+        />
+        {detailsTooltip}
+      </PreviewCard>
     );
   }
 

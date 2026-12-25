@@ -1,3 +1,4 @@
+import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type MessageId, type RunId } from "@t3tools/contracts";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
@@ -160,9 +161,22 @@ interface TimelineFollowInput {
   readonly threadStatus: EnvironmentThreadStatus;
   readonly activeActivityRun: ReturnType<typeof deriveThreadActivityRun>;
   readonly activeRunningTurnId: RunId | null;
+  readonly isWorking?: boolean;
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly timelineAnchorMessageId: MessageId | null;
   readonly setTimelineAnchor: Dispatch<SetStateAction<TimelineAnchor>>;
+}
+
+function timelineTailFingerprint(entries: ReadonlyArray<TimelineEntry>): string {
+  const last = entries.at(-1);
+  if (!last) return "0";
+  if (last.kind === "message") {
+    return `${entries.length}:${last.id}:${last.message.text.length}:${last.message.streaming ? 1 : 0}`;
+  }
+  if (last.kind === "work") {
+    return `${entries.length}:${last.id}:${last.entry.toolLifecycleStatus ?? ""}:${last.entry.detail?.length ?? 0}`;
+  }
+  return `${entries.length}:${last.id}`;
 }
 
 /**
@@ -183,6 +197,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     threadStatus,
     activeActivityRun,
     activeRunningTurnId,
+    isWorking = false,
     timelineEntries,
     timelineAnchorMessageId,
     setTimelineAnchor,
@@ -195,7 +210,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   if (visit.threadKey !== activeThreadKey) {
     visit = {
       threadKey: activeThreadKey,
-      followEnd: readTimelinePosition(routeThreadKey)?.atEnd !== false,
+      followEnd:
+        (LOCAL_CUSTOM_DESKTOP && (activeRunningTurnId !== null || isWorking)) ||
+        readTimelinePosition(routeThreadKey)?.atEnd !== false,
     };
     setVisit(visit);
   }
@@ -205,6 +222,22 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     { visit, show: false },
   );
   const showScrollToBottom = pill.visit === visit ? pill.show : !visit.followEnd;
+  const tailFingerprint = timelineTailFingerprint(timelineEntries);
+  const [detachedTail, setDetachedTail] = useState<{
+    readonly visit: TimelineFollowVisit;
+    readonly fingerprint: string;
+  } | null>(null);
+  if (showScrollToBottom) {
+    if (detachedTail?.visit !== visit) {
+      setDetachedTail({ visit, fingerprint: tailFingerprint });
+    }
+  } else if (detachedTail !== null) {
+    setDetachedTail(null);
+  }
+  const hasUnreadBelow =
+    showScrollToBottom &&
+    detachedTail?.visit === visit &&
+    detachedTail.fingerprint !== tailFingerprint;
   // Called on every streamed chunk while following; an unchanged pill must
   // bail out instead of re-rendering ChatView.
   const setShowScrollToBottom = (show: boolean) =>
@@ -340,9 +373,11 @@ export function useTimelineFollow(input: TimelineFollowInput) {
           const releaseHold = viewportRef.current?.holdProgrammaticScroll();
           try {
             scrollNode.scrollTo({ top: endOffset, behavior: "instant" });
-          } finally {
+          } catch (error) {
             releaseHold?.();
+            throw error;
           }
+          releaseHold?.();
         }
       }
       void Promise.resolve(
@@ -371,6 +406,29 @@ export function useTimelineFollow(input: TimelineFollowInput) {
 
   const handleNavigation = (navigation: TimelineNavigation) => {
     const awayFromEnd = () => resolveTimelineIsAtEnd(legendListRef.current?.getState()) === false;
+    const current = readFollow();
+    // Clicking inside the timeline (not on the scrollbar) while following is not a scroll gesture;
+    // streamed growth can make awayFromEnd flicker true for one frame before follow catches up.
+    if (
+      navigation.source === "pointer" &&
+      !navigation.onScrollbar &&
+      current.mode === "following"
+    ) {
+      return;
+    }
+    // Downward scroll at the end band re-arms follow even if a prior gesture left it released atEnd.
+    if (
+      current.mode === "released" &&
+      ((navigation.source === "wheel" && navigation.direction === "down") ||
+        (navigation.source === "key" && navigation.key === "End")) &&
+      !awayFromEnd()
+    ) {
+      followStore.dispatch(visit, { type: "followEnd" });
+      visitScroll().showScrollDebouncer.cancel();
+      setShowScrollToBottom(false);
+      setTimelineAnchor(releaseChatTimelineAnchor);
+      return;
+    }
     const releases = navigationReleasesFollow(navigation, {
       contentScrollsUp: timelineRealContentOverflowsViewport,
       awayFromEnd,
@@ -600,6 +658,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
 
   return {
     showScrollToBottom,
+    hasUnreadBelow,
     timelineLiveFollowEnabled,
     onComposerPageScrollKeyDownStable,
     onComposerPageScrollKeyUpStable,

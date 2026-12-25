@@ -2560,6 +2560,11 @@ const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function
     verbose,
   });
 
+  if (localCustom) {
+    const root = yield* RepoRoot;
+    yield* fs.copyFile(path.join(root, "assets/local-custom/icon.icns"), iconIcnsPath);
+    return;
+  }
   yield* generateMacIconSet(sourcePng, iconIcnsPath, tmpRoot, path, verbose);
 });
 
@@ -2845,6 +2850,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
+      ...(platform === "mac" && localCustom
+        ? [{ from: "apps/desktop/resources/Assets.car", to: "Assets.car" }]
+        : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
@@ -2874,7 +2882,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
       extendInfo: {
-        ...(localCustom ? { LSEnvironment: { T3CODE_DISABLE_AUTO_UPDATE: "1" } } : {}),
+        ...(localCustom
+          ? { CFBundleIconName: "Claude", LSEnvironment: { T3CODE_DISABLE_AUTO_UPDATE: "1" } }
+          : {}),
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
@@ -3819,7 +3829,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     });
   }
 
-  const webAssetBrand = resolveDesktopWebAssetBrand(appVersion);
+  const webAssetBrand =
+    localCustom && options.platform === "mac"
+      ? "development"
+      : resolveDesktopWebAssetBrand(appVersion);
   yield* applyWebBrandAssets(webAssetBrand, "apps/server/dist/client");
   yield* Effect.log(`[desktop-artifact] Applied ${webAssetBrand} web client branding.`);
   yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
@@ -3898,6 +3911,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   // electron-builder is filtering out stageResourcesDir directory in the AppImage for production
   const stageProdResourcesDir = path.join(stageAppDir, "apps/desktop/prod-resources");
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
+  // macOS 按 CFBundleIconName 从资源目录读取外观变体，不能只打包 icns。
+  if (localCustom && options.platform === "mac") {
+    yield* fs.copyFile(
+      path.join(repoRoot, "assets/local-custom/Assets.car"),
+      path.join(stageResourcesDir, "Assets.car"),
+    );
+  }
 
   const configuredMacPasskeySigning =
     options.platform === "mac" && options.signed

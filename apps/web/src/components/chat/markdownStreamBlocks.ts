@@ -25,6 +25,8 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   // remark-parse strips a leading BOM before recognizing the first heading.
   if (text.startsWith("\ufeff") || text.includes("\r") || DOCUMENT_WIDE_SYNTAX.test(text))
     return null;
+  const hasInsights = text.includes("★");
+  const hasAtxHeadings = text.includes("#");
   const blocks: string[] = [];
   let blockStart = 0;
   let lineStart = 0;
@@ -45,10 +47,28 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   };
   const headingNeedsWholeDocument = (line: string, mayUnderline = true) =>
     (mayUnderline && SETEXT_UNDERLINE_PATTERN.test(line)) ||
-    needsWholeHeading(ATX_HEADING_PATTERN.exec(line)?.[1]);
+    (hasAtxHeadings && needsWholeHeading(ATX_HEADING_PATTERN.exec(line)?.[1]));
   // Only a line right after paragraph text can underline it; elsewhere "---" is a thematic break.
   let afterContentLine = false;
-  for (const line of text.split("\n")) {
+  while (lineStart <= text.length) {
+    const newline = text.indexOf("\n", lineStart);
+    const lineEnd = newline < 0 ? text.length : newline;
+    if (lineEnd === lineStart && fence === null) {
+      afterContentLine = false;
+      afterBlankLine = true;
+      lineStart++;
+      continue;
+    }
+    // Inside a flush-left fence only a possible closer needs parsing.
+    if (fence !== null && fenceIndent === 0) {
+      let marker = lineStart;
+      while (marker < lineStart + 3 && text[marker] === " ") marker++;
+      if (!text.startsWith(fence, marker)) {
+        lineStart = lineEnd + 1;
+        continue;
+      }
+    }
+    const line = text.slice(lineStart, lineEnd);
     const opener = FENCE_PATTERN.exec(line)?.[1];
     const mayUnderline = afterContentLine;
     afterContentLine = false;
@@ -87,11 +107,13 @@ export function splitMarkdownBlocks(text: string): string[] | null {
         blockStart = lineStart;
       }
       afterBlankLine = false;
-      if (insightIndent === null) insightIndent = INSIGHT_OPEN_PATTERN.exec(line)?.[1] ?? null;
+      if (hasInsights && insightIndent === null) {
+        insightIndent = INSIGHT_OPEN_PATTERN.exec(line)?.[1] ?? null;
+      }
       fence = opener ?? null;
       if (opener) fenceIndent = line.indexOf(opener);
     }
-    lineStart += line.length + 1;
+    lineStart = lineEnd + 1;
   }
   blocks.push(text.slice(blockStart));
   return blocks;

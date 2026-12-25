@@ -8,6 +8,8 @@ import {
 import { useGT } from "gt-react";
 import { LOCAL_CUSTOM_DESKTOP } from "../../localCustom";
 import { useIsZhLocale } from "../../localCustomI18n";
+import { observeResize } from "../../lib/observeResize";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { QuoteIcon } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -28,9 +30,11 @@ export function AssistantSelectionToolbar({
   viewport,
   threadRef,
   onCite,
+  onSideDraft,
 }: {
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
+  onSideDraft?: ((draft: string) => Promise<boolean>) | undefined;
   onCite: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
 }) {
   const [selection, setSelection] = useState<{
@@ -39,7 +43,10 @@ export function AssistantSelectionToolbar({
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
   const { environmentId, threadId } = threadRef;
-  const toolbarRef = useRef<HTMLButtonElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const { copyToClipboard, isCopied } = useCopyToClipboard({ onError: () => setCopyFailed(true) });
+  const [pending, setPending] = useState(false);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const gt = useGT();
@@ -49,9 +56,13 @@ export function AssistantSelectionToolbar({
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
-    const rect = toolbar.getBoundingClientRect();
-    toolbar.style.left = `${Math.max(8, Math.min(selection.position.x, window.innerWidth - rect.width - 8))}px`;
-    toolbar.style.top = `${Math.max(8, Math.min(selection.position.y, window.innerHeight - rect.height - 8))}px`;
+    const place = () => {
+      const rect = toolbar.getBoundingClientRect();
+      toolbar.style.left = `${Math.max(8, Math.min(selection.position.x, window.innerWidth - rect.width - 8))}px`;
+      toolbar.style.top = `${Math.max(8, Math.min(selection.position.y, window.innerHeight - rect.height - 8))}px`;
+    };
+    place();
+    return observeResize(toolbar, place);
   }, [selection]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
@@ -169,10 +180,11 @@ export function AssistantSelectionToolbar({
       ) {
         return;
       }
-      if (toolbar.disabled) return;
+      const first = toolbar.querySelector("button:enabled");
+      if (!(first instanceof HTMLElement)) return;
       event.preventDefault();
       event.stopPropagation();
-      toolbar.focus({ preventScroll: true });
+      first.focus({ preventScroll: true });
     };
     // Tab belongs to the foreground chat; a background timeline only follows its selection.
     if (!backgroundThread) document.addEventListener("keydown", focusActions, true);
@@ -197,19 +209,39 @@ export function AssistantSelectionToolbar({
     dismiss();
     return true;
   };
+  const ask = async (explain: boolean) => {
+    if (!onSideDraft || pending || tooLong) return;
+    const intro = explain
+      ? desktopText(isZh, "Briefly explain this excerpt.")
+      : desktopText(isZh, "My question about this excerpt:");
+    setPending(true);
+    let opened = false;
+    try {
+      opened = await onSideDraft(
+        intro + "\n\n> " + selection.citation.text.replaceAll("\n", "\n> ") + "\n\n",
+      );
+    } catch (error) {
+      setPending(false);
+      throw error;
+    }
+    if (
+      opened &&
+      window.getSelection()?.anchorNode &&
+      selection.sourceAnchor.source.contains(window.getSelection()?.anchorNode ?? null)
+    ) {
+      window.getSelection()?.removeAllRanges();
+      dismiss();
+    }
+    setPending(false);
+  };
   return createPortal(
-    <Button
+    <div
       ref={toolbarRef}
-      type="button"
-      size="xs"
-      variant="glass"
-      disabled={tooLong}
-      aria-label={tooLong ? gt("Selection is too long to cite") : gt("Cite selection in composer")}
-      className="fixed z-50 max-w-[calc(100vw-1rem)]"
+      className="fixed z-50 flex max-w-[calc(100vw-1rem)] flex-wrap gap-1"
       style={{ left: selection.position.x, top: selection.position.y }}
       onPointerDown={(event) => event.preventDefault()}
-      onClick={cite}
       onKeyDown={(event) => {
+        if (event.key === "Tab") return;
         event.stopPropagation();
         if (event.key === "Escape" && !event.nativeEvent.isComposing) {
           event.preventDefault();
@@ -217,13 +249,63 @@ export function AssistantSelectionToolbar({
         }
       }}
     >
-      <QuoteIcon aria-hidden="true" className="size-3.5" />
-      {tooLong
-        ? gt("Shorten selection")
-        : LOCAL_CUSTOM_DESKTOP
-          ? desktopText(isZh, "Quote in reply")
-          : gt("Cite", { $context: "verb, button that quotes the selected text" })}
-    </Button>,
+      <Button
+        type="button"
+        size="xs"
+        variant="glass"
+        disabled={tooLong}
+        aria-label={
+          tooLong ? gt("Selection is too long to cite") : gt("Cite selection in composer")
+        }
+        onClick={cite}
+      >
+        <QuoteIcon aria-hidden="true" className="size-3.5" />
+        {tooLong
+          ? gt("Shorten selection")
+          : LOCAL_CUSTOM_DESKTOP
+            ? desktopText(isZh, "Quote in reply")
+            : gt("Cite", { $context: "verb, button that quotes the selected text" })}
+      </Button>
+      {LOCAL_CUSTOM_DESKTOP && onSideDraft && !tooLong && (
+        <>
+          <Button
+            type="button"
+            size="xs"
+            variant="glass"
+            disabled={pending}
+            onClick={() => void ask(false)}
+          >
+            {desktopText(isZh, "Ask on the side")}
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="glass"
+            disabled={pending}
+            onClick={() => void ask(true)}
+          >
+            {desktopText(isZh, "Explain")}
+          </Button>
+        </>
+      )}
+      {LOCAL_CUSTOM_DESKTOP && (
+        <Button
+          type="button"
+          size="xs"
+          variant="glass"
+          onClick={() => {
+            setCopyFailed(false);
+            copyToClipboard(selection.sourceAnchor.range.toString());
+          }}
+        >
+          {copyFailed
+            ? desktopText(isZh, "Copy failed")
+            : isCopied
+              ? desktopText(isZh, "Copied")
+              : desktopText(isZh, "Copy")}
+        </Button>
+      )}
+    </div>,
     document.body,
   );
 }

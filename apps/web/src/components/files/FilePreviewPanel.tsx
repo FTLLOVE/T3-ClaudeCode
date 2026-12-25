@@ -61,7 +61,13 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 
-import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
+import {
+  isBrowserPreviewFile,
+  isHtmlPreviewFile,
+  openFileInExternalBrowser,
+  openFileInPreview,
+} from "~/browser/openFileInPreview";
+import { LOCAL_CUSTOM_DESKTOP } from "~/localCustom";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
@@ -1500,12 +1506,12 @@ export default function FilePreviewPanel({
         ? setRenderTablePreferred
         : setRenderBrowserFilePreferred;
   const canOpenInBrowser =
-    canOperatePreview &&
     previewPath !== null &&
     attachment === undefined &&
     !isVideo &&
-    previewAvailable &&
-    isBrowserPreviewFile(previewPath);
+    isBrowserPreviewFile(previewPath) &&
+    ((LOCAL_CUSTOM_DESKTOP && isHtmlPreviewFile(previewPath)) ||
+      (canOperatePreview && previewAvailable));
   // Navigating up preserves the file tab; retain the trail's path spelling to find its folder tab.
   const navigateToFolder = (crumbPath: string) => {
     const path =
@@ -1560,7 +1566,32 @@ export default function FilePreviewPanel({
   };
 
   const handleOpenInBrowser = () => {
-    if (!canReadFiles || !canOperatePreview || !absolutePath || !environmentHttpBaseUrl) return;
+    if (!absolutePath) return;
+    if (LOCAL_CUSTOM_DESKTOP) {
+      void (async () => {
+        const result = await openFileInExternalBrowser({
+          threadRef,
+          filePath: absolutePath,
+          workspaceRoot: cwd,
+          httpBaseUrl: environmentHttpBaseUrl,
+          isLocalHost: environmentId === primaryEnvironmentId,
+          createAssetUrl,
+        });
+        if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+          return;
+        }
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt("Unable to open file in browser"),
+            description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+          }),
+        );
+      })();
+      return;
+    }
+    if (!canReadFiles || !canOperatePreview || !environmentHttpBaseUrl) return;
     void (async () => {
       const result = await openFileInPreview({
         threadRef,
@@ -1682,7 +1713,9 @@ export default function FilePreviewPanel({
           ) : null}
           {canOpenInBrowser ? (
             <FileSurfaceAction
-              label={gt("Open file in preview browser")}
+              label={
+                LOCAL_CUSTOM_DESKTOP ? gt("Open in browser") : gt("Open file in preview browser")
+              }
               onPress={handleOpenInBrowser}
             >
               <Globe2 className="size-3.5" />

@@ -2336,6 +2336,15 @@ export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
 export const OrchestrationV2ThreadShell = Schema.Struct({
+  /** Native agents run on a root node without a run. Older servers omit this summary. */
+  subagentRoot: Schema.optional(
+    Schema.Struct({
+      id: NodeId,
+      status: OrchestrationV2ExecutionNode.fields.status,
+      startedAt: Schema.NullOr(Schema.DateTimeUtc),
+      completedAt: Schema.NullOr(Schema.DateTimeUtc),
+    }),
+  ),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,

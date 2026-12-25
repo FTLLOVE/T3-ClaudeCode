@@ -34,6 +34,7 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexReplay from "effect-codex-app-server/replay";
 import * as CodexError from "effect-codex-app-server/errors";
@@ -236,6 +237,16 @@ describe("CodexAdapterV2 runtime policy", () => {
       });
       assert.equal(fullAccess.approvalsReviewer, "user");
       assert.equal(fullAccess.sandboxPolicy?.type, "dangerFullAccess");
+
+      vi.stubGlobal("__T3CODE_LOCAL_CUSTOM__", true);
+      try {
+        const local = yield* build("full-access");
+        assert.equal(local.approvalPolicy, "never");
+        assert.equal(local.sandboxPolicy?.type, "dangerFullAccess");
+        assert.equal((yield* build("auto")).approvalPolicy, "on-request");
+      } finally {
+        vi.unstubAllGlobals();
+      }
     }),
   );
 

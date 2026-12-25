@@ -5,7 +5,7 @@ import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { LOCAL_CUSTOM_DESKTOP } from "~/localCustom";
-import { useIsZhLocale } from "~/localCustomI18n";
+import { desktopText, useIsZhLocale } from "~/localCustomI18n";
 import { useClientSettings } from "../../hooks/useSettings";
 import { isElectron } from "~/env";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
@@ -120,9 +120,14 @@ export function useAvailableSettingsSearchItems() {
     .map((item) => {
       if (item.to === "/settings/about") return { ...item, to: "/settings/general" as const };
       if (!isZh) return item;
-      if (item.id === "local-reply-style") return { ...item, title: "回复风格" };
-      if (item.id === "local-progress-dock") return { ...item, title: "对话框上方进度条" };
-      if (item.id === "local-progress-sidebar") return { ...item, title: "右侧栏步骤条" };
+      if (item.id === "local-reply-style")
+        return { ...item, title: desktopText(isZh, "Reply style") };
+      if (item.id === "local-progress-dock")
+        return { ...item, title: desktopText(isZh, "Composer progress bar") };
+      if (item.id === "local-progress-sidebar")
+        return { ...item, title: desktopText(isZh, "Right sidebar steps") };
+      if (item.id === "local-step-count")
+        return { ...item, title: desktopText(isZh, "Show step count") };
       return item;
     });
 }

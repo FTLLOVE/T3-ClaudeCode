@@ -1,8 +1,9 @@
-import { useCallback, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { useResizeDrag } from "../../hooks/useResizeDrag";
 import { cn } from "../../lib/utils";
-import { useIsZhLocale } from "../../localCustomI18n";
+import { readLocalDesktopZoomFactor } from "../../localCustom";
+import { desktopText, useIsZhLocale } from "../../localCustomI18n";
 
 const STORAGE_KEY = "t3code:local-details-dock-width";
 const DEFAULT_WIDTH = 320;
@@ -10,9 +11,17 @@ const MIN_WIDTH = 260;
 const MAX_WIDTH = 560;
 const KEYBOARD_STEP = 16;
 
+// 宽度按 100% 缩放保存，拖动事件和 DOM 测量使用页面坐标。
+function dockWidth(width: number) {
+  return `calc(${width}px / var(--local-window-zoom, 1))`;
+}
+
 function maxDockWidth(): number {
   if (typeof window === "undefined") return MAX_WIDTH;
-  return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.floor(window.innerWidth - 460)));
+  return Math.max(
+    MIN_WIDTH,
+    Math.min(MAX_WIDTH, Math.floor(window.innerWidth * readLocalDesktopZoomFactor() - 460)),
+  );
 }
 
 function clampDockWidth(width: number): number {
@@ -50,11 +59,11 @@ export function LocalThreadDetailsDock({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState<number>(() => readStoredDockWidth());
 
-  const commitWidth = useCallback((nextWidth: number) => {
+  const commitWidth = (nextWidth: number) => {
     const clamped = clampDockWidth(nextWidth);
     setWidth(clamped);
     writeStoredDockWidth(clamped);
-  }, []);
+  };
 
   const {
     ref: resizeRef,
@@ -64,26 +73,25 @@ export function LocalThreadDetailsDock({
   } = useResizeDrag<HTMLDivElement>(() => {
     const el = containerRef.current;
     if (!el) return null;
-    const startWidth = el.getBoundingClientRect().width;
+    const zoom = readLocalDesktopZoomFactor();
     return {
-      width: startWidth,
+      width: el.getBoundingClientRect().width,
       edge: "left",
-      bounds: { min: MIN_WIDTH, max: maxDockWidth() },
+      bounds: { min: MIN_WIDTH / zoom, max: maxDockWidth() / zoom },
       resize(nextWidth) {
-        const rounded = Math.round(nextWidth);
-        el.style.width = `${rounded}px`;
-        return rounded;
+        el.style.width = dockWidth(Math.round(nextWidth * zoom));
+        return nextWidth;
       },
       finish(finalWidth, moved) {
-        if (moved) {
-          commitWidth(finalWidth);
+        if (moved && zoom === readLocalDesktopZoomFactor()) {
+          commitWidth(finalWidth * zoom);
         } else {
-          el.style.width = `${width}px`;
+          el.style.width = dockWidth(width);
         }
       },
       cleanup(committed) {
         if (!committed) {
-          el.style.width = `${width}px`;
+          el.style.width = dockWidth(width);
         }
       },
     };
@@ -93,7 +101,7 @@ export function LocalThreadDetailsDock({
     <div
       ref={containerRef}
       data-local-details-dock
-      style={visible ? { width: `${width}px` } : undefined}
+      style={visible ? { width: dockWidth(width) } : undefined}
       className={cn(visible ? "relative flex shrink-0 flex-col" : "hidden")}
     >
       {visible ? (
@@ -102,7 +110,7 @@ export function LocalThreadDetailsDock({
           ref={resizeRef}
           role="separator"
           tabIndex={0}
-          aria-label={isZh ? "调整会话详情侧边栏宽度" : "Resize thread details sidebar"}
+          aria-label={desktopText(isZh, "Resize thread details sidebar")}
           aria-orientation="vertical"
           aria-valuemin={MIN_WIDTH}
           aria-valuemax={maxDockWidth()}

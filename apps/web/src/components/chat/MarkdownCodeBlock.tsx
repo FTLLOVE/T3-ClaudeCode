@@ -1,5 +1,12 @@
 import { T, useGT } from "gt-react";
-import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon, ChevronsUpDownIcon, ChevronsDownUpIcon } from "lucide-react";
+import {
+  PlayIcon,
+  WrapTextIcon,
+  CheckIcon,
+  CopyIcon,
+  ChevronsUpDownIcon,
+  ChevronsDownUpIcon,
+} from "lucide-react";
 import { toHtml } from "hast-util-to-html";
 import React, { use, useEffect, useState, type ReactNode } from "react";
 
@@ -39,6 +46,10 @@ const highlightedCodeCache = new LRUCache<string>(
   MAX_HIGHLIGHT_CACHE_ENTRIES,
   MAX_HIGHLIGHT_CACHE_MEMORY_BYTES,
 );
+
+export function trimIdleHighlights() {
+  highlightedCodeCache.trim(MAX_HIGHLIGHT_CACHE_MEMORY_BYTES / 4);
+}
 
 const THREAD_FIND_IGNORE_PROPS = {
   "data-thread-find-ignore": "",
@@ -335,11 +346,11 @@ export function SuspenseShikiCodeBlock({
   const [hasStreamed, setHasStreamed] = useState(isStreaming);
   if (isStreaming && !hasStreamed) setHasStreamed(true);
   const language = extractFenceLanguage(className);
-  const cacheKey = createHighlightCacheKey(code, language, themeName);
+  const cacheKey = isStreaming ? null : createHighlightCacheKey(code, language, themeName);
   // Once lines are mounted individually, keep that renderer when streaming
   // finishes so switching to cached HTML cannot clear an existing selection.
   const cachedHighlightedHtml =
-    !isStreaming && !hasStreamed ? highlightedCodeCache.get(cacheKey) : null;
+    cacheKey !== null && !hasStreamed ? highlightedCodeCache.get(cacheKey) : null;
 
   if (cachedHighlightedHtml != null) {
     return (
@@ -356,7 +367,6 @@ export function SuspenseShikiCodeBlock({
       language={language}
       themeName={themeName}
       cacheKey={cacheKey}
-      isStreaming={isStreaming}
       preserveLines={isStreaming || hasStreamed}
     />
   );
@@ -366,8 +376,7 @@ interface UncachedShikiCodeBlockProps {
   code: string;
   language: string;
   themeName: DiffThemeName;
-  cacheKey: string;
-  isStreaming: boolean;
+  cacheKey: string | null;
   preserveLines: boolean;
 }
 
@@ -376,7 +385,6 @@ function UncachedShikiCodeBlock({
   language,
   themeName,
   cacheKey,
-  isStreaming,
   preserveLines,
 }: UncachedShikiCodeBlockProps) {
   const highlighter = use(getSyntaxHighlighterPromise(language));
@@ -403,7 +411,7 @@ function UncachedShikiCodeBlock({
       }
     })();
     // A finished block is cached for the next mount; a streaming one is still changing.
-    if (!isStreaming) {
+    if (cacheKey !== null) {
       const highlightedHtml = typeof result === "string" ? result : toHtml(result);
       highlightedCodeCache.set(
         cacheKey,

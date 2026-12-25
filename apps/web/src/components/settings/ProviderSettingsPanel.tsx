@@ -26,7 +26,8 @@ import {
   ProviderDriverKind,
   type ProjectId,
   type ProviderInstanceConfig,
-  type ProviderInstanceId,
+  ProviderInstanceId,
+  isManagedDriverAllowed,
   type ServerProvider,
   resolveEnvironmentMachineKind,
   resolveProjectProviderInstanceEnabled,
@@ -40,7 +41,7 @@ import {
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
-import { PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
@@ -97,9 +98,12 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
-import { useManagedPolicy } from "~/state/managedPolicy";
+import { LOCAL_CUSTOM_DESKTOP } from "~/localCustom";
+import { Input } from "../ui/input";
+import { managedInstanceLocks, useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
@@ -560,6 +564,9 @@ function AccessGatedProviderSettings({
 const NO_PROJECT_IDS: readonly ProjectId[] = [];
 const NO_FAVORITES: UnifiedSettings["favorites"] = [];
 
+const openCodeDriver = ProviderDriverKind.make("opencode");
+const deepSeekId = ProviderInstanceId.make("opencode_deepseek");
+
 export function EnvironmentProviderSettings({
   environmentId,
   environmentLabel,
@@ -582,6 +589,7 @@ export function EnvironmentProviderSettings({
   // A policy that allows no provider leaves nothing to add.
   const canAddProvider =
     !readOnly && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
@@ -608,6 +616,8 @@ export function EnvironmentProviderSettings({
     reportFailure: false,
   });
   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
+  const [showDisabled, setShowDisabled] = useState(false);
+  const [addingDeepSeek, setAddingDeepSeek] = useState(false);
   const [isAddInstanceDialogOpen, setIsAddInstanceDialogOpen] = useState(false);
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | null>(
     targetInstanceId ?? null,
@@ -775,6 +785,9 @@ export function EnvironmentProviderSettings({
       hasDefaultSlot &&
       (driver === "codex" ||
         driver === "claudeAgent" ||
+        (LOCAL_CUSTOM_DESKTOP &&
+          driver === openCodeDriver &&
+          isManagedDriverAllowed(managedPolicy, driver)) ||
         isDirty ||
         resolveProviderInstanceEnabled(explicitInstance ?? { driver }) ||
         defaultInstanceId === targetInstanceId)
@@ -809,13 +822,75 @@ export function EnvironmentProviderSettings({
     }
   }
 
+  const primaryRows = LOCAL_CUSTOM_DESKTOP
+    ? rows.filter(
+        ({ instanceId, driver, explicitInstance }) =>
+          (instanceId === targetInstanceId && instanceId === selectedInstanceId) ||
+          (driver === openCodeDriver &&
+            (instanceId === defaultInstanceIdForDriver(driver) || instanceId === deepSeekId)) ||
+          resolveProviderInstanceEnabled(explicitInstance ?? { driver }) ||
+          projectIds.some((id) => resolveProjectProviderInstanceEnabled(settings, id, instanceId)),
+      )
+    : rows;
+  const disabledRows = showDisabled ? rows.filter((row) => !primaryRows.includes(row)) : [];
+  const hiddenCount = rows.length - primaryRows.length;
+  const locks = managedInstanceLocks(managedPolicy, openCodeDriver);
+  const canAddDeepSeek =
+    LOCAL_CUSTOM_DESKTOP &&
+    canAddProvider &&
+    canManageProviders &&
+    !settings.providerInstances?.[deepSeekId] &&
+    isManagedDriverAllowed(managedPolicy, openCodeDriver) &&
+    !locks?.wholeEnvironment &&
+    !locks?.environmentNames.has("DEEPSEEK_API_KEY") &&
+    !locks?.environmentNames.has("OPENCODE_CONFIG_CONTENT");
+
+  const addDeepSeek = async (key: string) => {
+    if (
+      !canAddDeepSeek ||
+      addingDeepSeek ||
+      !key ||
+      !readEnvironmentScope(environmentId, AuthProvidersManageScope)
+    )
+      return;
+    setAddingDeepSeek(true);
+    const result = await persistProviderInstance({
+      operation: "create",
+      instanceId: deepSeekId,
+      instance: {
+        driver: openCodeDriver,
+        enabled: true,
+        displayName: "DeepSeek",
+        environment: [
+          { name: "DEEPSEEK_API_KEY", value: key, sensitive: true },
+          {
+            name: "OPENCODE_CONFIG_CONTENT",
+            value: JSON.stringify({
+              enabled_providers: ["deepseek"],
+              model: "deepseek/deepseek-flash",
+            }),
+            sensitive: false,
+          },
+        ],
+      },
+    });
+    setAddingDeepSeek(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        toastManager.add({ type: "error", title: gt("Could not add provider instance") });
+      }
+      return;
+    }
+    setSelectedInstanceId(deepSeekId);
+  };
+
   const targetInstanceMissing =
     targetInstanceId !== undefined &&
     selectedInstanceId === targetInstanceId &&
     !rows.some((row) => row.instanceId === targetInstanceId);
   const selectedRow =
-    rows.find((row) => row.instanceId === selectedInstanceId) ??
-    (targetInstanceMissing ? null : (rows[0] ?? null));
+    (showDisabled ? rows : primaryRows).find((row) => row.instanceId === selectedInstanceId) ??
+    (targetInstanceMissing ? null : (primaryRows[0] ?? null));
 
   const persistInstance = async (
     instanceId: ProviderInstanceId,
@@ -1111,7 +1186,60 @@ export function EnvironmentProviderSettings({
               className="@min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1"
             >
               <div className="divide-y divide-border/50">
-                {rows.map((row) => renderProviderInstance(row, "list"))}
+                {primaryRows.map((row) => renderProviderInstance(row, "list"))}
+                {canAddDeepSeek ? (
+                  <details className="group/deepseek px-3 py-3 text-sm sm:px-4">
+                    <summary className="flex cursor-pointer list-none items-center gap-3 text-muted-foreground hover:text-foreground">
+                      <ProviderInstanceIcon
+                        instanceId={deepSeekId}
+                        driverKind={openCodeDriver}
+                        displayName="DeepSeek"
+                        className="size-5"
+                        iconClassName="size-4"
+                      />
+                      DeepSeek
+                      <PlusIcon className="ms-auto size-4 group-open/deepseek:rotate-45" />
+                    </summary>
+                    <form
+                      className="mt-3 grid gap-2"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const input = event.currentTarget.elements.namedItem("deepseek-key");
+                        if (input instanceof HTMLInputElement) void addDeepSeek(input.value.trim());
+                      }}
+                    >
+                      <Input
+                        name="deepseek-key"
+                        type="password"
+                        required
+                        pattern=".*\S.*"
+                        autoComplete="off"
+                        disabled={addingDeepSeek}
+                        aria-label={gt("{company} API key", { company: "DeepSeek" })}
+                        placeholder={gt("Enter API key")}
+                      />
+                      <Button type="submit" size="sm" disabled={addingDeepSeek}>
+                        {addingDeepSeek ? gt("Saving…") : gt("Save and enable")}
+                      </Button>
+                    </form>
+                  </details>
+                ) : null}
+                {hiddenCount > 0 ? (
+                  <button
+                    type="button"
+                    aria-expanded={showDisabled}
+                    className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-sm text-muted-foreground hover:bg-muted/25 hover:text-foreground sm:px-4"
+                    onClick={() => {
+                      if (showDisabled && selectedRow && !primaryRows.includes(selectedRow))
+                        setSelectedInstanceId(null);
+                      setShowDisabled(!showDisabled);
+                    }}
+                  >
+                    <ChevronDownIcon className={cn("size-4", showDisabled && "rotate-180")} />
+                    {gt("Disabled", { $context: "provider status" })} · {hiddenCount}
+                  </button>
+                ) : null}
+                {disabledRows.map((row) => renderProviderInstance(row, "list"))}
                 {canAddProvider ? (
                   <button
                     type="button"

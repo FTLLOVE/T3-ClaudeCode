@@ -17,6 +17,7 @@ import { AsyncResult } from "effect/reactivity";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRuntime";
+import { readLocalApi } from "~/localApi";
 import {
   applyPreviewServerSnapshot,
   readThreadPreviewState,
@@ -34,8 +35,96 @@ import { resolveBrowserDefaults } from "./browserDefaults";
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
 
+export const isHtmlPreviewFile = (path: string): boolean =>
+  /\.html?$/i.test(path.split(/[?#]/, 1)[0] ?? "");
+
 export const isBrowserPreviewFile = (path: string): boolean =>
   /\.(?:html?|pdf)$/i.test(path.split(/[?#]/, 1)[0] ?? "");
+
+export function toLocalHtmlFileUrl(filePath: string): string | null {
+  if (!isHtmlPreviewFile(filePath) || !filePath.startsWith("/")) {
+    return null;
+  }
+  const splitIndex = filePath.search(/[?#]/);
+  const base = splitIndex === -1 ? filePath : filePath.slice(0, splitIndex);
+  const suffix = splitIndex === -1 ? "" : filePath.slice(splitIndex);
+  const encodedPath = base
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+  return `file://${encodedPath}${suffix}`;
+}
+
+export async function openFileInExternalBrowser<AssetError>(input: {
+  readonly threadRef?: ScopedThreadRef | undefined;
+  readonly filePath: string;
+  readonly workspaceRoot?: string | undefined;
+  readonly httpBaseUrl?: string | null | undefined;
+  readonly isLocalHost?: boolean | undefined;
+  readonly createAssetUrl?: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly input: { readonly resource: AssetResource };
+  }) => Promise<AtomCommandResult<AssetCreateUrlResult, AssetError>>;
+}): Promise<AtomCommandResult<void, AssetError | BrowserPreviewUnavailableError>> {
+  const api = readLocalApi();
+  if (!api) {
+    return AsyncResult.failure(
+      Cause.fail(
+        new BrowserPreviewUnavailableError({
+          message: m(msg("External browser opening is unavailable in this runtime.")),
+        }),
+      ),
+    );
+  }
+  const localHtmlUrl = input.isLocalHost ? toLocalHtmlFileUrl(input.filePath) : null;
+  if (localHtmlUrl !== null) {
+    const opened = await api.shell.openExternal(localHtmlUrl).then(
+      () => true,
+      () => false,
+    );
+    return opened
+      ? AsyncResult.success(undefined)
+      : AsyncResult.failure(
+          Cause.fail(
+            new BrowserPreviewUnavailableError({
+              message: m(msg("Unable to open file in browser.")),
+            }),
+          ),
+        );
+  }
+  if (!input.threadRef || !input.httpBaseUrl || !input.createAssetUrl) {
+    return AsyncResult.failure(
+      Cause.fail(
+        new BrowserPreviewUnavailableError({
+          message: m(msg("Environment is not connected.")),
+        }),
+      ),
+    );
+  }
+  const insideWorkspace =
+    mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
+  const assetResult = await input.createAssetUrl({
+    environmentId: input.threadRef.environmentId,
+    input: {
+      resource: {
+        _tag: insideWorkspace ? "workspace-file" : "media-file",
+        threadId: input.threadRef.threadId,
+        path: input.filePath,
+      },
+    },
+  });
+  if (assetResult._tag === "Failure") {
+    return AsyncResult.failure(assetResult.cause);
+  }
+  const assetUrl = resolveAssetUrl(input.httpBaseUrl, assetResult.value.relativeUrl);
+  if (assetUrl === null) {
+    return AsyncResult.failure(
+      Cause.die(new Error("The environment returned an invalid asset URL.")),
+    );
+  }
+  await api.shell.openExternal(assetUrl);
+  return AsyncResult.success(undefined);
+}
 
 export class BrowserPreviewUnavailableError extends Schema.TaggedError<BrowserPreviewUnavailableError>()(
   "BrowserPreviewUnavailableError",

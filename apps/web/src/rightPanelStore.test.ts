@@ -862,7 +862,9 @@ describe("rightPanelStore", () => {
       threadPanelVisibilityByThreadKey: {},
       threadDetailsPinned: true,
     });
-    expect(migratePersistedRightPanelState({ ...legacy, threadDetailsPinned: false })).toMatchObject({
+    expect(
+      migratePersistedRightPanelState({ ...legacy, threadDetailsPinned: false }),
+    ).toMatchObject({
       threadPanelVisibilityByThreadKey: {},
       threadDetailsPinned: false,
     });
@@ -1439,5 +1441,39 @@ describe("rightPanelStore", () => {
     store.reconcileBrowserSurfaces(refA, ["tab-a", "tab-b"]);
     expect(surfaceIds()).toEqual(["browser:tab-a", "terminal:term-1", "diff", "browser:tab-b"]);
     expect(store.getUserActionRevision(refA)).toBe(revision);
+  });
+
+  it("proactively opens generated document files while respecting manual user actions", () => {
+    const store = useRightPanelStore.getState();
+    const revision = store.getUserActionRevision(refA);
+
+    expect(
+      store.openProactive(
+        refA,
+        { kind: "file", relativePath: "reports/summary.xlsx" },
+        revision,
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "file:reports/summary.xlsx",
+    });
+
+    // User manually closes the panel -> revision increments -> stale proactive request is refused.
+    store.close(refA);
+    expect(
+      store.openProactive(
+        refA,
+        { kind: "file", relativePath: "reports/summary.docx" },
+        revision,
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).isOpen,
+    ).toBe(false);
   });
 });

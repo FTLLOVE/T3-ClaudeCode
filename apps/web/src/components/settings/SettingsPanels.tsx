@@ -1,8 +1,10 @@
 import { desktopText } from "~/localCustomI18n";
 import {
   DEFAULT_LOCAL_REPLY_STYLE,
+  DEFAULT_LOCAL_SHOW_STEP_COUNT,
   LOCAL_CUSTOM_DESKTOP,
   useLocalReplyStyle,
+  useLocalShowStepCount,
   useLocalTranscriptView,
   transcriptViews,
   transcriptViewLabels,
@@ -102,7 +104,23 @@ import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import {
+  Select,
+  SelectGroup,
+  SelectGroupLabel,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../ui/select";
+import {
+  ProgressLayoutPreview,
+  ReplyStylePreview,
+  ToolCallVisibilityPreview,
+  localToolCallOptionHint,
+  type LocalReplyStyle,
+  type LocalToolCallPreviewMode,
+} from "./LocalChatSettingsPreviews";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -497,6 +515,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   const updateSettings = useUpdateScopedSettings();
 
   const [replyStyle, setReplyStyle] = useLocalReplyStyle();
+  const [showStepCount, setShowStepCount] = useLocalShowStepCount();
   const [transcriptView, setTranscriptView] = useLocalTranscriptView();
   const isZh = isZhLocale(useLocale());
   const isTextGenerationModelDirty = !Equal.equals(
@@ -606,6 +625,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(LOCAL_CUSTOM_DESKTOP && hasLocalTaskProgressOverride(settings)
       ? [desktopText(isZh, "Task progress")]
+      : []),
+    ...(LOCAL_CUSTOM_DESKTOP && showStepCount !== DEFAULT_LOCAL_SHOW_STEP_COUNT
+      ? [desktopText(isZh, "Show step count")]
       : []),
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility ||
     (LOCAL_CUSTOM_DESKTOP && transcriptView !== "standard")
@@ -721,6 +743,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     }
     if (LOCAL_CUSTOM_DESKTOP) {
       setReplyStyle(DEFAULT_LOCAL_REPLY_STYLE);
+      setShowStepCount(DEFAULT_LOCAL_SHOW_STEP_COUNT);
       setTranscriptView("standard");
     }
     updateSettings({
@@ -1542,17 +1565,25 @@ function LocalReplySettings() {
   const setting = useSearchableSetting();
   const isZh = isZhLocale(useLocale());
   const [style, setStyle] = useLocalReplyStyle();
+  const [showStepCount, setShowStepCount] = useLocalShowStepCount();
+  const [hoveredStyle, setHoveredStyle] = useState<LocalReplyStyle | null>(null);
   const label = desktopText(isZh, "Reply style");
+  const stepCountTitle = desktopText(isZh, "Show step count");
   const labels = {
     concise: desktopText(isZh, "Conclusion only"),
     standard: desktopText(isZh, "Standard"),
     detailed: desktopText(isZh, "Detailed"),
   };
+  const previewStyle = hoveredStyle ?? style;
   return (
     <>
       <SettingsRow
         {...setting("local-reply-style")}
         title={label}
+        description={desktopText(
+          isZh,
+          "Changes reply length only. Checks and activity display are unchanged.",
+        )}
         resetAction={
           style !== DEFAULT_LOCAL_REPLY_STYLE ? (
             <SettingResetButton
@@ -1564,6 +1595,9 @@ function LocalReplySettings() {
         control={
           <Select
             value={style}
+            onOpenChange={(open) => {
+              if (!open) setHoveredStyle(null);
+            }}
             onValueChange={(value) => {
               if (value === "concise" || value === "standard" || value === "detailed")
                 setStyle(value);
@@ -1574,14 +1608,21 @@ function LocalReplySettings() {
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
               {(["concise", "standard", "detailed"] as const).map((value) => (
-                <SelectItem key={value} value={value}>
+                <SelectItem
+                  key={value}
+                  value={value}
+                  onMouseEnter={() => setHoveredStyle(value)}
+                  onFocus={() => setHoveredStyle(value)}
+                >
                   {labels[value]}
                 </SelectItem>
               ))}
             </SelectPopup>
           </Select>
         }
-      />
+      >
+        <ReplyStylePreview style={previewStyle} isZh={isZh} />
+      </SettingsRow>
       {(["dock", "sidebar"] as const).map((target) => {
         const title =
           target === "dock"
@@ -1606,26 +1647,73 @@ function LocalReplySettings() {
           />
         );
       })}
+      <ProgressLayoutPreview dock={visibility.dock} sidebar={visibility.sidebar} isZh={isZh} />
+      <SettingsRow
+        {...setting("local-step-count")}
+        title={stepCountTitle}
+        control={
+          <Switch
+            aria-label={stepCountTitle}
+            checked={showStepCount}
+            onCheckedChange={setShowStepCount}
+          />
+        }
+      />
     </>
   );
 }
 
+const LOCAL_PRIMARY_TOOL_MODES: readonly LocalToolCallPreviewMode[] = [
+  "standard",
+  "thinking",
+  "verbose",
+];
+const LOCAL_COMPACT_TOOL_MODES: readonly LocalToolCallPreviewMode[] = [
+  "summary",
+  "hideSuccessful",
+  "hideAll",
+  "zen",
+];
+
 function ToolCallVisibilityRow() {
   const [view, setView] = useLocalTranscriptView();
+  const [hoveredMode, setHoveredMode] = useState<LocalToolCallPreviewMode | null>(null);
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
+  const isZh = isZhLocale(useLocale());
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const showView = LOCAL_CUSTOM_DESKTOP && settings.toolCallVisibility === "showAll";
+  const currentLocalMode: LocalToolCallPreviewMode = showView
+    ? view
+    : settings.toolCallVisibility === "showAll"
+      ? "standard"
+      : settings.toolCallVisibility;
+  const previewMode = hoveredMode ?? currentLocalMode;
+  const labelForLocalMode = (mode: LocalToolCallPreviewMode) =>
+    mode === "standard" || mode === "thinking" || mode === "verbose" || mode === "summary"
+      ? messages(transcriptViewLabels[mode])
+      : messages(TOOL_CALL_VISIBILITY_LABELS[mode]);
+  const renderLocalOption = (mode: LocalToolCallPreviewMode) => (
+    <SelectItem
+      key={mode}
+      value={mode}
+      onMouseEnter={() => setHoveredMode(mode)}
+      onFocus={() => setHoveredMode(mode)}
+    >
+      <div className="flex flex-col py-0.5">
+        <span>{labelForLocalMode(mode)}</span>
+        <span className="text-xs text-muted-foreground">{localToolCallOptionHint(mode, isZh)}</span>
+      </div>
+    </SelectItem>
+  );
   return (
     <SettingsRow
       {...setting("tool-call-visibility")}
       description={
         LOCAL_CUSTOM_DESKTOP
-          ? gt(
-              "Normal groups tools between replies. Approvals, questions and blocking errors stay visible.",
-            )
+          ? localToolCallOptionHint(previewMode, isZh)
           : gt(
               "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
             )
@@ -1645,6 +1733,9 @@ function ToolCallVisibilityRow() {
       control={
         <Select
           value={showView ? view : settings.toolCallVisibility}
+          onOpenChange={(open) => {
+            if (!open) setHoveredMode(null);
+          }}
           onValueChange={(value) => {
             const selected = transcriptViews.find((mode) => mode === value);
             if (LOCAL_CUSTOM_DESKTOP && selected) {
@@ -1660,25 +1751,35 @@ function ToolCallVisibilityRow() {
                 : messages(TOOL_CALL_VISIBILITY_LABELS[settings.toolCallVisibility])}
             </SelectValue>
           </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            {LOCAL_CUSTOM_DESKTOP
-              ? transcriptViews.map((mode) => (
-                  <SelectItem key={mode} value={mode}>
-                    {messages(transcriptViewLabels[mode])}
-                  </SelectItem>
-                ))
-              : null}
-            {ToolCallVisibility.literals
-              .filter((value) => !LOCAL_CUSTOM_DESKTOP || value !== "showAll")
-              .map((value) => (
+          <SelectPopup
+            align="end"
+            alignItemWithTrigger={false}
+            matchTriggerWidth={!LOCAL_CUSTOM_DESKTOP}
+          >
+            {LOCAL_CUSTOM_DESKTOP ? (
+              <>
+                <SelectGroup>
+                  <SelectGroupLabel>{desktopText(isZh, "Process views")}</SelectGroupLabel>
+                  {LOCAL_PRIMARY_TOOL_MODES.map(renderLocalOption)}
+                </SelectGroup>
+                <SelectGroup>
+                  <SelectGroupLabel>{desktopText(isZh, "Compact & hidden")}</SelectGroupLabel>
+                  {LOCAL_COMPACT_TOOL_MODES.map(renderLocalOption)}
+                </SelectGroup>
+              </>
+            ) : (
+              ToolCallVisibility.literals.map((value) => (
                 <SelectItem key={value} value={value}>
                   {messages(TOOL_CALL_VISIBILITY_LABELS[value])}
                 </SelectItem>
-              ))}
+              ))
+            )}
           </SelectPopup>
         </Select>
       }
-    />
+    >
+      {LOCAL_CUSTOM_DESKTOP ? <ToolCallVisibilityPreview mode={previewMode} isZh={isZh} /> : null}
+    </SettingsRow>
   );
 }
 

@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-export type LocalContextRuleProvider = "claude" | "codex" | "antigravity";
+export type LocalContextRuleProvider = "claude" | "codex" | "antigravity" | "gemini";
 
 export interface LocalContextRuleItem {
   readonly id: string;
@@ -56,9 +56,10 @@ function normalizeProviderKind(raw: string | null | undefined): LocalContextRule
   if (!value) return null;
   if (value.includes("claude")) return "claude";
   if (value.includes("codex") || value.includes("openai") || value.includes("gpt")) return "codex";
-  if (value.includes("antigravity") || value.includes("agy") || value.includes("gemini")) {
+  if (value.includes("antigravity") || value.includes("agy")) {
     return "antigravity";
   }
+  if (value.includes("gemini")) return "gemini";
   return null;
 }
 
@@ -158,7 +159,7 @@ export function readLocalContextRulesSnapshot(options: {
     }
   }
 
-  const seenRealPaths = new Set<string>();
+  const seenRealPaths = new Map<string, number>();
   const items: LocalContextRuleItem[] = [];
 
   const pushCandidate = (
@@ -170,7 +171,32 @@ export function readLocalContextRulesSnapshot(options: {
     try {
       if (!NodeFS.existsSync(fullPath)) return;
       const realPath = NodeFS.realpathSync(fullPath);
-      if (seenRealPaths.has(realPath)) return;
+      const index = seenRealPaths.get(realPath);
+      if (index !== undefined) {
+        // Shared rule files count once, but each provider keeps its own entry point.
+        const previous = items[index]!;
+        const shared = [...new Set([...previous.appliesTo, ...appliesTo])];
+        const preferred =
+          selectedProviderKind !== null &&
+          !previous.activeForSelectedProvider &&
+          appliesTo.includes(selectedProviderKind) &&
+          previous.scope === scope;
+        items[index] = {
+          ...previous,
+          ...(preferred
+            ? {
+                id: `${scope}:${fullPath}`,
+                label,
+                fullPath,
+                displayPath: formatDisplayPath(fullPath, homeDir, resolvedCwd),
+              }
+            : {}),
+          appliesTo: shared,
+          activeForSelectedProvider:
+            selectedProviderKind === null || shared.includes(selectedProviderKind),
+        };
+        return;
+      }
       const item = readRuleCandidate({
         scope,
         label,
@@ -181,7 +207,7 @@ export function readLocalContextRulesSnapshot(options: {
         cwd: resolvedCwd,
       });
       if (item) {
-        seenRealPaths.add(realPath);
+        seenRealPaths.set(realPath, items.length);
         items.push(item);
       }
     } catch {
@@ -207,19 +233,22 @@ export function readLocalContextRulesSnapshot(options: {
     "global",
     "Gemini / Antigravity 全局规则",
     NodePath.join(homeDir, ".gemini/GEMINI.md"),
-    ["antigravity"],
+    ["antigravity", "gemini"],
   );
   pushCandidate(
     "global",
     "Gemini 配置全局规则",
     NodePath.join(homeDir, ".gemini/config/GEMINI.md"),
-    ["antigravity"],
+    ["antigravity", "gemini"],
   );
   pushCandidate("global", "Gemini AGENTS 全局规则", NodePath.join(homeDir, ".gemini/AGENTS.md"), [
     "antigravity",
   ]);
   for (const file of collectMarkdownRuleDir(NodePath.join(homeDir, ".gemini/rules"))) {
-    pushCandidate("global", `Gemini 规则 · ${NodePath.basename(file)}`, file, ["antigravity"]);
+    pushCandidate("global", `Gemini 规则 · ${NodePath.basename(file)}`, file, [
+      "antigravity",
+      "gemini",
+    ]);
   }
 
   // 2. Workspace / project rule files
@@ -241,12 +270,13 @@ export function readLocalContextRulesSnapshot(options: {
     );
     pushCandidate("workspace", "项目 GEMINI.md", NodePath.join(resolvedCwd, "GEMINI.md"), [
       "antigravity",
+      "gemini",
     ]);
     pushCandidate(
       "workspace",
       "项目 .gemini/GEMINI.md",
       NodePath.join(resolvedCwd, ".gemini/GEMINI.md"),
-      ["antigravity"],
+      ["antigravity", "gemini"],
     );
     for (const file of collectMarkdownRuleDir(NodePath.join(resolvedCwd, ".claude/rules"))) {
       pushCandidate("workspace", `项目规则 · ${NodePath.basename(file)}`, file, ["claude"]);

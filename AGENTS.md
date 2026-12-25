@@ -76,9 +76,15 @@ The most common defect in this repo is a change that works on the path you teste
 - **Languages.** User-facing text ships in every locale: translate new keys in `apps/{web,mobile}/src/i18n/translations` after `vp run i18n:generate` (`vp run i18n:check` gates it) and in `apps/marketing/src/i18n`.
 - **Docs.** Check whether the change makes existing guidance inaccurate. Apply the [documentation rules](#documentation) before adding anything.
 
+## 桌面定制版适用范围
+
+- 本机桌面定制任务先核对直接受影响的入口和共享契约。纯桌面外观、展示或个人配置变更不扩展到移动端或其他供应商。改动共享逻辑仍须按上节检查所有受影响端。
+- 按任务选读后续章节。开发环境初始化仅在确需时执行。提交前、PR 证据、发布等要求在对应阶段执行，不构成外发或生产操作授权。
+- 构建、安装和实际运行验证分别报告。仅在用户明确要求正式安装时，完成隔离验证、数据与配置备份及回滚准备后替换应用包，不改写正式用户数据。
+
 ## 桌面定制版构建
 
-客户端及服务端构建时均设置 `VITE_T3_LOCAL_CUSTOM=1`。使用独立测试目录验证，不覆盖正式安装。
+客户端及服务端构建时均设置 `VITE_T3_LOCAL_CUSTOM=1`。使用独立目录构建和验证，构建过程不覆盖正式安装。
 
 ## Dev servers
 

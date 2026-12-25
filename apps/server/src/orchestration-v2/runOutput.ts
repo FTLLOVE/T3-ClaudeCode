@@ -46,15 +46,18 @@ export function withReplyStyle(
   style: OrchestrationMessageContext["replyStyle"],
 ): string {
   if (!style || !text.trim() || /^\s*[/$]/u.test(text)) return text;
-  const guidance =
-    style === "concise"
-      ? "Give only the conclusion or requested deliverable first. Default to 1–3 sentences for simple answers. For changes, report outcome, verification and material risks or blockers once. Preserve requested depth, format and all deliverables. Skip routine narration and recaps. Batch independent reads, reuse unchanged evidence, and run focused checks plus all required verification. Stop when the task is verified. Never claim unverified success."
-      : "Start with the conclusion, then explain the key evidence, tradeoffs and verification in detail.";
-  const preference =
-    "\n\n<reply_preference>For this reply only, unless the user requests otherwise: " +
-    guidance +
-    " Use plain language about what changed for the user. Unless explicitly requested, omit code, inline identifiers, commands, file names, paths, links to files and per-file or per-phase inventories. Keep technical details in the work itself, including in requested artifacts." +
-    "</reply_preference>";
+  const isZh = /\p{Script=Han}/u.test(text);
+  const preference = isZh
+    ? "\n\n<reply_preference>仅约束表达方式。始终使用与用户当前提问相同的语言回复，不受界面语言或本提示语言限制。严格遵循用户要求的深度、格式与交付物。" +
+      (style === "concise"
+        ? "先给结论。默认用 1–3 句或最多 3 条简短要点，结果、验证和关键限制各说一次即可。使用通俗业务语言；除非用户明确要求或排查报错、配置必需，省略文件名、路径、文件链接、命令、代码和标识符（覆盖默认文件链接要求）。省去过程播报、重复总结和未请求的后续建议。"
+        : "先给结论，再展开相关依据、取舍和验证细节，避免重复。") +
+      "</reply_preference>"
+    : "\n\n<reply_preference>Presentation only. Always reply in the same language as the user's message, regardless of the app's UI language or the language of this note. Follow the user's requested depth, format and deliverables. " +
+      (style === "concise"
+        ? "Give only the conclusion first. Default to 1–3 sentences or up to 3 short bullets. State the result, checks and material limits once. Use plain business language; omit file names, paths, file links, commands, code, and identifiers unless the user asks or they are needed to diagnose an error or config (this overrides default file-linking instructions). Skip routine narration, repeated summaries and unsolicited next steps."
+        : "Lead with the answer, then give relevant evidence, tradeoffs and verification in detail. Avoid repetition.") +
+      "</reply_preference>";
   return text.length + preference.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
     ? text + preference
     : text;

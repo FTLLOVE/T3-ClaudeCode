@@ -7,7 +7,7 @@ import { cn } from "../../lib/utils";
 import { isActiveLocaleZh, useIsZhLocale } from "../../localCustomI18n";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl } from "./ComposerControl";
 import { useComposerMenuProps } from "./composerEventScope";
@@ -131,7 +131,25 @@ export function applyLocalExecutionModeChoice(input: {
   return spec;
 }
 
+const quickCommands = [
+  ["swarm", "Parallel agents"],
+  ["teamwork", "Teamwork"],
+  ["subagents", "Subagents"],
+  ["agents", "Subagents"],
+  ["review", "Review code"],
+  ["code-review-and-quality", "Review code"],
+  ["goal", "Set goal"],
+] as const;
+
+export interface LocalCommandActions {
+  readonly commands: readonly { readonly name: string }[];
+  readonly insert: (name: string) => void;
+  readonly compact: (() => void) | undefined;
+  readonly canInsert: boolean;
+}
+
 export function LocalExecutionModeChip({
+  actions,
   interactionMode,
   runtimeMode,
   runtimeModeOptions,
@@ -140,6 +158,7 @@ export function LocalExecutionModeChip({
   onInteractionModeChange,
   onRuntimeModeChange,
 }: {
+  readonly actions?: LocalCommandActions | undefined;
   readonly interactionMode: ProviderInteractionMode;
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
@@ -259,6 +278,32 @@ export function LocalExecutionModeChip({
             );
           })}
         </div>
+        {actions && (actions.canInsert || actions.compact) ? (
+          <>
+            <MenuSeparator />
+            {actions.canInsert &&
+              quickCommands.map(([name, label]) =>
+                actions.commands.some((command) => command.name === name) ? (
+                  <MenuItem key={name} onClick={() => actions.insert(name)}>
+                    <span className="shrink-0">{desktopText(isZh, label)}</span>
+                    <span className="ms-auto truncate text-xs text-muted-foreground">/{name}</span>
+                  </MenuItem>
+                ) : null,
+              )}
+            {actions.compact ? (
+              <MenuItem onClick={actions.compact}>
+                {desktopText(isZh, "Compact context")}
+                <span className="ms-auto text-xs text-muted-foreground">/compact</span>
+              </MenuItem>
+            ) : null}
+            {actions.canInsert ? (
+              <MenuItem onClick={() => actions.insert("")}>
+                {desktopText(isZh, "All commands")}
+                <span className="ms-auto text-xs text-muted-foreground">/</span>
+              </MenuItem>
+            ) : null}
+          </>
+        ) : null}
       </MenuPopup>
     </Menu>
   );

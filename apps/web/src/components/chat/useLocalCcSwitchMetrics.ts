@@ -1,6 +1,7 @@
 import type { ServerProvider } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
 
+import { subscribeVisibleInterval } from "../../lib/documentActivity";
 import { readDesktopPrimaryBearerToken } from "../../environments/primary/desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/target";
 
@@ -124,13 +125,39 @@ function isSameOriginBrowserPrimary(): boolean {
   }
 }
 
+// Coalesce only matching, concurrent requests. A new session or date range must read its own data.
+const pendingMetrics = new Map<string, Promise<LocalCcSwitchMetricsSnapshot | null>>();
+
+async function readMetrics(url: string) {
+  const pending = pendingMetrics.get(url);
+  if (pending) return pending;
+  const read = async () => {
+    const sameOriginBrowser = isSameOriginBrowserPrimary();
+    const headers: Record<string, string> = {};
+    if (!sameOriginBrowser) {
+      const bearer = await readDesktopPrimaryBearerToken();
+      if (bearer) headers.Authorization = `Bearer ${bearer}`;
+    }
+    const response = await fetch(url, {
+      headers,
+      credentials: sameOriginBrowser ? "include" : "omit",
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+    return response.ok ? ((await response.json()) as LocalCcSwitchMetricsSnapshot) : null;
+  };
+  const result = read().finally(() => pendingMetrics.delete(url));
+  pendingMetrics.set(url, result);
+  return result;
+}
+
 export function useLocalCcSwitchMetrics(options: {
   readonly selectedProvider: ServerProvider | null;
   readonly model: string;
   readonly isRunning: boolean;
   readonly range?: LocalCcSwitchTimeRange;
   readonly sessionId?: string | null;
-}): LocalCcSwitchMetricsSnapshot | null {
+}) {
   const appType = inferCcSwitchAppType(options.selectedProvider, options.model);
   const range = options.range ?? "today";
   const sessionId = options.sessionId?.trim() || "";
@@ -140,6 +167,7 @@ export function useLocalCcSwitchMetrics(options: {
     snapshot: LocalCcSwitchMetricsSnapshot;
   } | null>(null);
   const wasRunningRef = useRef(options.isRunning);
+  const refreshRef = useRef<(() => Promise<void>) | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- poll local usage while the document is visible and cancel timers on unmount
   useEffect(() => {
@@ -156,22 +184,7 @@ export function useLocalCcSwitchMetrics(options: {
         const params: Record<string, string> = { appType, range };
         if (sessionId) params.sessionId = sessionId;
         const url = resolvePrimaryEnvironmentHttpUrl("/api/local-custom/cc-switch-metrics", params);
-        const sameOriginBrowser = isSameOriginBrowserPrimary();
-        const headers: Record<string, string> = {};
-        if (!sameOriginBrowser) {
-          const bearer = await readDesktopPrimaryBearerToken().catch(() => null);
-          if (bearer) {
-            headers.Authorization = `Bearer ${bearer}`;
-          }
-        }
-        const response = await fetch(url, {
-          method: "GET",
-          headers,
-          credentials: sameOriginBrowser ? "include" : "omit",
-          cache: "no-store",
-        });
-        if (!response.ok || cancelled) return;
-        const data = (await response.json()) as LocalCcSwitchMetricsSnapshot;
+        const data = await readMetrics(url);
         if (!cancelled && typeof data?.available === "boolean") {
           if (Array.isArray(data.models) && data.models.length > 0) {
             latestCachedModelStats = data.models;
@@ -194,6 +207,7 @@ export function useLocalCcSwitchMetrics(options: {
     const justFinishedTurn = wasRunningRef.current && !options.isRunning;
     wasRunningRef.current = options.isRunning;
 
+    refreshRef.current = fetchOnce;
     void fetchOnce();
     if (justFinishedTurn) {
       // Catch CC Switch DB flush right after a turn completes without waiting for idle poll.
@@ -201,24 +215,18 @@ export function useLocalCcSwitchMetrics(options: {
       postTurnTimers.push(window.setTimeout(() => void fetchOnce(), 1_500));
     }
     const intervalMs = options.isRunning ? RUNNING_POLL_MS : IDLE_POLL_MS;
-    const timer = window.setInterval(() => {
-      void fetchOnce();
-    }, intervalMs);
-
-    const handleVisibility = () => {
-      if (!document.hidden) {
-        void fetchOnce();
-      }
-    };
-    document.addEventListener("visibilitychange", handleVisibility);
+    const stopPolling = subscribeVisibleInterval(() => void fetchOnce(), intervalMs);
 
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      refreshRef.current = null;
+      stopPolling();
       for (const t of postTurnTimers) window.clearTimeout(t);
-      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [appType, options.isRunning, queryKey, range, sessionId]);
 
-  return result?.key === queryKey ? result.snapshot : null;
+  return {
+    snapshot: result?.key === queryKey ? result.snapshot : null,
+    refresh: () => refreshRef.current?.(),
+  };
 }

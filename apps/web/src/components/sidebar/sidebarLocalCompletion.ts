@@ -1,10 +1,13 @@
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as DateTime from "effect/DateTime";
+import { isSidebarAgent, localSidebarThreadKey } from "./localSidebarHierarchy";
 import * as Schema from "effect/Schema";
 
 import {
   readLocalStorageValue,
   subscribeLocalStorageKey,
   writeLocalStorageValue,
+  writeLocalStorageBatch,
 } from "../../hooks/useLocalStorage";
 import type { SidebarThreadSummary } from "../../types";
 import { resolveSidebarThreadStatus } from "../Sidebar.logic";
@@ -30,6 +33,97 @@ export function localSidebarCompletionKey(
     return null;
   }
   return JSON.stringify([latestRun.runId, latestRun.completedAt]);
+}
+
+export function agentStage(thread: SidebarThreadSummary) {
+  const status = resolveSidebarThreadStatus(thread);
+  if (
+    thread.hasActionableProposedPlan ||
+    status === "approval" ||
+    status === "input" ||
+    status === "request" ||
+    status === "limited"
+  )
+    return "attention";
+  if (status === "failed") return "failed";
+  if (
+    status === "working" ||
+    status === "preparing" ||
+    thread.runtime?.status === "running" ||
+    thread.blockedOnThreadWait ||
+    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks)
+  )
+    return "working";
+  const execution = thread.latestRun ?? thread.source?.subagentRoot;
+  switch (execution?.status) {
+    case "completed":
+      return execution.completedAt ? "completed" : "idle";
+    case "failed":
+      return "failed";
+    case "cancelled":
+    case "interrupted":
+    case "rolled_back":
+      return "stopped";
+    case "idle":
+    case undefined:
+      return "idle";
+    default:
+      return "working";
+  }
+}
+
+type CompletionSource = Pick<SidebarThreadSummary, "latestRun" | "source">;
+
+export function threadCompletionKey(thread: CompletionSource) {
+  if (thread.latestRun) return localSidebarCompletionKey(thread.latestRun);
+  const root = thread.source?.subagentRoot;
+  if (root?.status !== "completed" || !root.completedAt) return null;
+  return JSON.stringify(["node", root.id, DateTime.formatIso(root.completedAt)]);
+}
+
+export function completionTime(thread: CompletionSource) {
+  if (thread.latestRun) return thread.latestRun.completedAt;
+  const at = thread.source?.subagentRoot?.completedAt;
+  return at ? DateTime.formatIso(at) : null;
+}
+
+export function hasPendingCompletion(
+  thread: CompletionSource & { readonly lastVisitedAt?: string | null | undefined },
+  acknowledged: string | null,
+) {
+  const key = threadCompletionKey(thread);
+  if (!key || acknowledged === key) return false;
+  if (thread.latestRun || acknowledged === "unread:" + key) return true;
+  const at = completionTime(thread);
+  return (
+    !thread.lastVisitedAt || (at !== null && Date.parse(thread.lastVisitedAt) < Date.parse(at))
+  );
+}
+
+export function markAgentUnread(thread: SidebarThreadSummary) {
+  const key = threadCompletionKey(thread);
+  if (!key || !isSidebarAgent(thread)) return false;
+  writeLocalStorageValue(
+    sidebarCompletionStorageKey(localSidebarThreadKey(thread)),
+    "unread:" + key,
+    null,
+    ACKNOWLEDGED_COMPLETION_SCHEMA,
+  );
+  return true;
+}
+
+export function acknowledgeAgents(agents: readonly SidebarThreadSummary[], explicit = false) {
+  const writes = new Map<string, string>();
+  for (const agent of agents) {
+    if (!isSidebarAgent(agent) || agentStage(agent) !== "completed") continue;
+    const key = threadCompletionKey(agent);
+    if (!key) continue;
+    const id = localSidebarThreadKey(agent);
+    const previous = readSidebarCompletionAcknowledgment(id);
+    if (previous === key || (!explicit && previous === "unread:" + key)) continue;
+    writes.set(sidebarCompletionStorageKey(id), key);
+  }
+  if (writes.size) writeLocalStorageBatch(writes, ACKNOWLEDGED_COMPLETION_SCHEMA);
 }
 
 export function readSidebarCompletionAcknowledgment(threadKey: string) {

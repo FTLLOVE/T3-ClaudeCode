@@ -1,12 +1,12 @@
 # T3-ClaudeCode
 
-[简体中文](README.md) · **English**　｜　[Download installers](https://github.com/FTLLOVE/T3-ClaudeCode/releases/latest) · [Releases](https://github.com/FTLLOVE/T3-ClaudeCode/releases) · [Upstream](https://github.com/pingdotgg/t3code)
+[简体中文](README.md) · **English**　｜　[Download installers](https://github.com/FTLLOVE/T3-ClaudeCode/releases/latest) · [Releases](https://github.com/FTLLOVE/T3-ClaudeCode/releases) · [Changelog](CHANGELOG.md) · [Upstream](https://github.com/pingdotgg/t3code)
 
 An unofficial desktop edition of T3 Code inspired by the conversation layout, typography and collapsible activity in Claude Desktop. Keep T3 Code’s projects, terminal and code review tools while using the same reading preferences across Codex, Claude Code and Gemini.
 
 ![English chat with a project sidebar, a short answer and a release checklist](docs/screenshots/chat-en.png)
 
-_Screenshots show the customized UI with fictional projects and messages. The shared build uses system fonts and a T3 icon, so it can look slightly different from the personal build._
+_Screenshots show the customized UI with fictional projects and messages. The shared build uses system fonts; the Mac build bundles the custom icon while Windows uses the default icon._
 
 ## Choose a transcript view and reply style
 
@@ -18,6 +18,7 @@ Open **Settings → Chat → Activity**. Tool visibility controls what the app d
 | Reply style           | Conclusion only | Simple answers aim for 1–3 sentences. Keep verification and risks. Concise and detailed replies omit code and file references unless explicitly requested. |
 | Composer progress bar | On              | Expand, collapse or dismiss the current task. A visible task folds away about two seconds after completion                                                 |
 | Right sidebar steps   | On              | View the same task list in thread details, independently of the composer                                                                                   |
+| Show step count       | Off             | Toggle step counts in the activity status line; Settings shows live previews for views and reply styles                                                    |
 
 Open **Transcript view** in the thread title menu to choose Normal, Thinking, Verbose or One-line summary. Press Ctrl+O in the conversation to cycle through the first three views. Thinking shows reasoning the provider shares. Choosing a view restores tool calls if you hid them.
 
@@ -37,9 +38,9 @@ Right-click the status bar below the composer and select **Detailed reply once**
 
 - **Writing** — Multiline pastes of 10 lines or 600 characters become editable cards with search, wrapping, monospace text and a warning for possible secrets. Single lines under 2,000 characters normally stay inline. Use ⌘⇧V on Mac to paste the original text.
 - **Execution** — Shift+Tab cycles through Plan, Ask and Auto where supported. Auto can edit files and run commands directly. Use Ask for sensitive work. Available modes depend on provider permissions.
-- **Reading** — Quote a selection, open a long answer separately or expand tables and code. Diffs use muted red and green.
-- **Models** — Search, filter by provider and save favorites. Account labels distinguish identical models. Adjust reasoning effort in steps or restore its default where supported.
-- **Workspace** — Collapse projects and recent sessions independently. Resize the sidebar or use the drawer in narrow windows. Find common custom settings in English or Chinese.
+- **Reading & collaboration** — Quote or ask on the side from any selection; open long answers in a dedicated reader with contents, section folding, bookmarks and cross-model review; copy tables for spreadsheets or export CSV; preview documents side by side; track `/swarm` members and coordination steps inline.
+- **Models & usage** — Search, filter, favorite and quickly add DeepSeek; view measured speed, TTFT, auto-refreshed quotas and CC Switch usage logs; keep the right details panel comfortably sized independent of page zoom.
+- **Workspace** — Inspect per-project Git change counts and inline file diffs directly from the sidebar; hover-preview subagents, batch-mark completed agents as read or hide finished ones; collapse, drag-organize and search custom settings in English or Chinese.
 
 ## Fixes
 

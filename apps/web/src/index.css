@@ -670,6 +670,23 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@keyframes t3-live-status-enter {
+  from {
+    opacity: 0.4;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@utility t3-live-status-enter {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: t3-live-status-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
 [data-local-live-reply-dots] {
   display: inline-flex;
   flex: none;
@@ -2250,15 +2267,19 @@ code {
   margin: 0.65rem 0;
 }
 
+/* 回复正文里的 Markdown 分隔线转为轻量留白，避免每次回复都被横线割裂。 */
+.chat-markdown hr {
+  margin: 0.75rem 0;
+  height: 0;
+  border: 0;
+}
+
 /* Surface borders can blend into dark message bubbles; rules need a readable color. */
-:is(.chat-markdown, .composer-tiptap) hr {
+.composer-tiptap hr {
+  margin: 0.65rem 0;
   @variant dark {
     border-color: var(--contrast-muted-foreground);
   }
-}
-
-.composer-tiptap hr {
-  margin: 0.65rem 0;
 }
 
 /* Block spacing separates blocks, not the draft from the composer edge. A
@@ -2403,9 +2424,21 @@ code {
    so opening a finished thread never replays the fade. Opacity only, one
    shot, no layout change. */
 @media (prefers-reduced-motion: no-preference) {
-  .chat-markdown[data-streaming] > *,
-  .chat-markdown[data-streaming] .chat-markdown-shiki,
-  .chat-markdown[data-streaming] .chat-markdown-mermaid {
+  :root[data-local-custom-desktop] .chat-markdown[data-streaming] > * {
+    transition: opacity 100ms ease-out;
+
+    @starting-style {
+      opacity: 0.85;
+    }
+  }
+
+  :where(:root:not([data-local-custom-desktop])) .chat-markdown[data-streaming] > *,
+  :where(:root:not([data-local-custom-desktop]))
+    .chat-markdown[data-streaming]
+    .chat-markdown-shiki,
+  :where(:root:not([data-local-custom-desktop]))
+    .chat-markdown[data-streaming]
+    .chat-markdown-mermaid {
     transition: opacity 600ms ease-out;
 
     @starting-style {
@@ -3116,6 +3149,23 @@ code {
   stroke-width: 1.4;
 }
 
+/* 仅抵消会话详情内容的窗口缩放，保留外层定位和顶部拖动区的页面坐标。 */
+[data-local-custom-desktop] [data-thread-details-panel] {
+  zoom: calc(1 / var(--local-window-zoom, 1));
+}
+
+[data-local-custom-desktop]
+  [data-slot="popover-positioner"]:has([data-thread-details-panel="popover"]) {
+  --thread-details-panel-width: calc(17.5rem / var(--local-window-zoom, 1));
+}
+
+[data-local-custom-desktop] [data-thread-details-panel="popover"] [data-thread-details-card] {
+  max-height: min(
+    calc(100dvh - 6.5rem),
+    calc((var(--available-height, 100dvh) - 1rem) * var(--local-window-zoom, 1))
+  );
+}
+
 [data-local-custom-desktop] {
   --workspace-topbar-height: 42px;
   --sidebar-content-inset: 9px;
@@ -3787,13 +3837,6 @@ html.electron:not(.electron-windows).dark[data-local-custom-desktop][data-theme-
     opacity 120ms;
 }
 
-.local-sidebar-slot[data-sidebar-disclosure] {
-  position: absolute;
-  inset-inline-start: 10px;
-  inset-block-start: 50%;
-  translate: 0 -50%;
-}
-
 [data-app-sidebar] .local-sidebar-search [data-slot="input"] {
   font-family: inherit;
   font-size: 14px;
@@ -3854,7 +3897,8 @@ html.electron:not(.electron-windows).dark[data-local-custom-desktop][data-theme-
   inline-size: 26px;
 }
 
-.local-sidebar-project-action {
+.local-sidebar-project-action,
+[data-local-sidebar-project-action] {
   display: grid;
   place-items: center;
   inline-size: 24px;
@@ -3867,15 +3911,42 @@ html.electron:not(.electron-windows).dark[data-local-custom-desktop][data-theme-
     color 120ms;
 }
 
-.local-sidebar-project-action > svg {
+.local-sidebar-project-action > svg,
+[data-local-sidebar-project-action] > svg {
   inline-size: 14px !important;
   block-size: 14px !important;
   --local-sidebar-stroke: 1.4px;
 }
 
-.local-sidebar-project-action:is(:hover, :focus-visible) {
+.local-sidebar-project-action:is(:hover, :focus-visible),
+[data-local-sidebar-project-action]:is(:hover, :focus-visible) {
   background-color: var(--sb-control-hover-bg);
   color: var(--sb-text);
+}
+
+[data-local-session-drop="inside"] {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+  border-radius: var(--control-radius);
+}
+
+[data-local-session-drop="before"]::after,
+[data-local-session-drop="after"]::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  inset-inline: 6px;
+  block-size: 2px;
+  background: var(--ring);
+  pointer-events: none;
+}
+
+[data-local-session-drop="before"]::after {
+  top: 0;
+}
+
+[data-local-session-drop="after"]::after {
+  bottom: 0;
 }
 
 #sidebar-project-selector .local-sidebar-project-session-item {
@@ -3954,28 +4025,6 @@ html.electron:not(.electron-windows).dark[data-local-custom-desktop][data-theme-
   border-radius: 50%;
   border: 1px solid var(--sb-lead-dot);
   background: transparent;
-}
-
-[data-local-sidebar-has-children][data-local-sidebar-has-status]
-  > .local-sidebar-slot[data-sidebar-disclosure] {
-  opacity: 0;
-}
-
-[data-local-sidebar-has-children][data-local-sidebar-has-status]:is(
-    :hover,
-    :has(> [data-sidebar-disclosure]:focus-visible)
-  )
-  > .local-sidebar-slot[data-sidebar-disclosure] {
-  opacity: 1;
-}
-
-[data-local-sidebar-has-children][data-local-sidebar-has-status]:is(
-    :hover,
-    :has(> [data-sidebar-disclosure]:focus-visible)
-  )
-  > .local-sidebar-session
-  [data-local-sidebar-leading-slot] {
-  opacity: 0;
 }
 
 [data-local-sidebar-depth] {
@@ -4570,6 +4619,10 @@ html.dark[data-local-custom-desktop]:not([data-diff-color-scheme="blue-orange"])
   color: var(--app-theme-accent, var(--primary));
 }
 
+html.dark[data-local-custom-desktop] [data-work-layout="group-content"] [data-work-entry-id] {
+  --transcript-rule: color-mix(in srgb, var(--transcript-ink) 9%, transparent);
+}
+
 [data-local-custom-desktop] [data-work-layout="group-content"] {
   padding-block: 0.375rem;
   & [data-tool-group-scroll] {
@@ -4580,7 +4633,9 @@ html.dark[data-local-custom-desktop]:not([data-diff-color-scheme="blue-orange"])
   & [data-work-entry-id] {
     padding-inline: 0.625rem;
     border-radius: 0;
-    box-shadow: inset 0 -1px var(--transcript-rule);
+    &:not([data-work-last]) {
+      box-shadow: inset 0 -1px var(--transcript-rule);
+    }
   }
   & [data-work-line] {
     min-height: 2.25rem;
@@ -4604,4 +4659,91 @@ html.dark[data-local-custom-desktop]:not([data-diff-color-scheme="blue-orange"])
 [data-local-custom-desktop] [data-timeline-row-kind="work-live"] button[aria-expanded] {
   min-height: 1.75rem;
   color: var(--transcript-ink);
+}
+
+[data-local-custom-desktop]
+  :is([data-message-role="assistant"] [data-thread-find-text], [data-response-reader])
+  .chat-markdown {
+  &:is(:lang(zh), :lang(ja), :lang(ko)) {
+    line-height: 1.7;
+    line-break: strict;
+  }
+  & > :is(p, ul, ol, blockquote) {
+    margin-block: 0.65rem;
+    overflow-wrap: anywhere;
+  }
+  & > :is(h1, h2, h3, h4, h5, h6) {
+    margin-block: 1.25rem 0.4rem;
+    line-height: 1.45;
+    text-wrap: pretty;
+  }
+  & > h2 {
+    font-size: 1.12em;
+  }
+  & > h3 {
+    font-size: 1.04em;
+  }
+  & > :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol) {
+    margin-block-start: 0;
+  }
+  & > :first-child {
+    margin-block-start: 0;
+  }
+  & > :last-child {
+    margin-block-end: 0;
+  }
+  & li + li {
+    margin-block-start: 0.3rem;
+  }
+  & li > :is(ul, ol) {
+    margin-block: 0.3rem;
+  }
+  & :is(p, li, td) > code {
+    font-size: 0.92em;
+  }
+  & blockquote {
+    border-inline-start-color: var(--transcript-rule);
+  }
+  & [data-local-table-fold]:has(tbody > tr:nth-child(13)) th {
+    position: sticky;
+    inset-block-start: 0;
+    background: var(--background);
+    z-index: 1;
+  }
+  & .chat-markdown-codeblock {
+    overflow: clip;
+  }
+  & .chat-markdown-codeblock-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background-color: inherit;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-local-custom-desktop] [data-message-role="assistant"] button {
+    transition-duration: 100ms;
+  }
+}
+[data-response-reader] [data-reader-hidden] {
+  display: none;
+}
+[data-response-reader] [data-reader-match] {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  outline: 1px solid var(--primary);
+}
+
+[data-local-custom-desktop] [data-compact-panel] {
+  position: absolute;
+  inset-block-start: calc(var(--workspace-topbar-height) + 0.5rem);
+  inset-inline-end: 0.75rem;
+  width: min(28rem, 46%) !important;
+  height: min(20rem, 45%);
+  z-index: 25;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 12%);
+  overflow: clip;
+  transition: none !important;
 }

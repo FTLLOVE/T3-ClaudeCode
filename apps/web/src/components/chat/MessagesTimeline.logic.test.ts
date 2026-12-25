@@ -2,6 +2,7 @@ import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
 import {
   CheckpointRef,
   NodeId,
+  PlanId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderTurnId,
@@ -27,8 +28,11 @@ import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts";
 import {
+  advanceSmoothStreamLength,
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
+  deriveTimelineLiveFollowBadge,
+  latestThoughtHeadline,
   timelineTurnFoldRunIdsByEntryId,
   liveAnswerPreview,
   localActivityLabel,
@@ -635,11 +639,8 @@ describe("deriveMessagesTimelineRows", () => {
       expect(settledRows.find((row) => row.kind === "context-compaction")).toMatchObject({
         active: false,
       });
-      const stable = computeStableMessagesTimelineRows(runningRows, {
-        result: [],
-        byId: new Map(),
-      });
-      expect(computeStableMessagesTimelineRows(settledRows, stable).result).toEqual(settledRows);
+      const stable = computeStableMessagesTimelineRows(runningRows, []);
+      expect(computeStableMessagesTimelineRows(settledRows, stable)).toEqual(settledRows);
     },
   );
 
@@ -763,8 +764,8 @@ describe("deriveMessagesTimelineRows", () => {
       expect(retries).toHaveLength(2);
       expect(retries[0]).toMatchObject({ failed: true, failure: "retry needed" });
       expect(new Set(retries.map((row) => row.id)).size).toBe(2);
-      const stable = computeStableMessagesTimelineRows(retries, { result: [], byId: new Map() });
-      expect(computeStableMessagesTimelineRows(retries, stable).result).toEqual(retries);
+      const stable = computeStableMessagesTimelineRows(retries, []);
+      expect(computeStableMessagesTimelineRows(retries, stable)).toEqual(retries);
     }
   });
 
@@ -1691,10 +1692,7 @@ describe("deriveMessagesTimelineRows", () => {
         supportsConversationRollback: false,
       });
     // The second steer arrives while the first message object is reused, as live updates do.
-    const before = computeStableMessagesTimelineRows(deriveRows([prompt, work, firstSteer]), {
-      result: [],
-      byId: new Map(),
-    });
+    const before = computeStableMessagesTimelineRows(deriveRows([prompt, work, firstSteer]), []);
     const rows = computeStableMessagesTimelineRows(
       deriveRows([
         prompt,
@@ -1704,7 +1702,7 @@ describe("deriveMessagesTimelineRows", () => {
         message("final", 30, "assistant"),
       ]),
       before,
-    ).result;
+    );
 
     const byId = new Map(rows.map((row) => [row.id, row]));
     expect(byId.get("prompt")).not.toHaveProperty("groupedWithNext");
@@ -3141,7 +3139,330 @@ describe("v2 run and attempt history", () => {
     expect(summary([user, step, passed], "collapsed")).toEqual(["user", "working-indicator-row"]);
     expect(summary([user, step, passed], "expanded")).toContain("step");
     expect(summary([user, step, passed, failed], "collapsed")).not.toContain("failed");
-    if (failed.kind !== "work") throw new Error("Expected command");
+    const standard = (
+      timelineEntries: TimelineEntry[],
+      overrides: Partial<Parameters<typeof deriveMessagesTimelineRows>[0]> = {},
+    ) =>
+      deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun: running,
+        isWorking: true,
+        transcriptView: "standard",
+        localSummary: "collapsed",
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        ...overrides,
+      });
+    const update = message("update", "assistant", 11);
+    if (passed.kind !== "work" || failed.kind !== "work") throw new Error("Expected command");
+    const reading = {
+      ...passed,
+      id: "reading",
+      entry: {
+        ...passed.entry,
+        id: "reading",
+        command: "cat /repo/src/Home.tsx",
+        toolLifecycleStatus: "inProgress" as const,
+      },
+    };
+    const live = [user, step, passed, update, reading];
+    const compact = standard(live);
+    expect(compact.map((row) => row.id)).toEqual(["user", "update", "working-indicator-row"]);
+    expect(compact.at(-1)).toMatchObject({
+      kind: "working",
+      progress: {
+        label: "Reading Home.tsx",
+        active: reading.entry,
+        stepCount: 2,
+      },
+    });
+    const readingSecond = {
+      ...reading,
+      id: "reading-2",
+      entry: { ...reading.entry, id: "reading-2", command: "cat /repo/src/App.tsx" },
+    };
+    expect(standard([user, reading, readingSecond]).at(-1)).toMatchObject({
+      progress: {
+        label: "Reading 2 files",
+        stepCount: 2,
+      },
+    });
+    const completedRead = {
+      ...reading,
+      id: "read-done",
+      entry: {
+        ...reading.entry,
+        id: "read-done",
+        toolLifecycleStatus: "completed" as const,
+      },
+    };
+    expect(standard([user, completedRead]).at(-1)).toMatchObject({
+      progress: {
+        label: "Analyzing context",
+        active: "thinking",
+      },
+    });
+    // 开场说明输出完成但尚未开始工具调用时，仍保留加载状态，不出现空白断档。
+    expect(standard([user, update]).at(-1)).toMatchObject({
+      kind: "working",
+      progress: {
+        label: "Thinking",
+        active: "thinking",
+      },
+    });
+    // 任务计划出现进行中步骤但工具尚未启动时，底部仍保留加载提示。
+    const planOnly: TimelineEntry = {
+      id: "plan-only",
+      kind: "work",
+      createdAt: at(2),
+      entry: {
+        id: "plan-only",
+        createdAt: at(2),
+        runId,
+        label: "Plan",
+        tone: "info",
+        itemType: "todo_list",
+        structuredPayload: {
+          type: "todo_list",
+          planId: PlanId.make("plan-1"),
+          id: TurnItemId.make("plan-only"),
+          threadId: ThreadId.make("test"),
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "running",
+          title: null,
+          steps: [{ id: "step-1", text: "Inspect docs", status: "running" }],
+          startedAt: null,
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe(at(2)),
+        },
+      },
+    };
+    expect(standard([user, planOnly]).at(-1)).toMatchObject({
+      kind: "working",
+      id: "working-indicator-row",
+      createdAt: null,
+      progress: {
+        label: "Thinking",
+        active: "thinking",
+      },
+    });
+    // 有顶部任务步骤头时，计时与中文步数归顶部行展示，底部仅保留简洁的实时动作。
+    const zhPlanRows = standard(
+      [
+        message("清理旧版发布备份", "user", 0),
+        {
+          ...planOnly,
+          entry: {
+            ...planOnly.entry,
+            structuredPayload: {
+              ...(planOnly.entry.structuredPayload as Extract<
+                OrchestrationV2TurnItem,
+                { type: "todo_list" }
+              >),
+              steps: [{ id: "step-1", text: "清理九份旧版发布备份", status: "running" }],
+            },
+          },
+        },
+        passed,
+        reading,
+      ],
+      { activeTurnStartedAt: at(0) },
+    );
+    expect(zhPlanRows.find((row) => row.id === "working-heading-row")).toMatchObject({
+      kind: "working",
+      createdAt: at(0),
+      progress: {
+        label: "清理九份旧版发布备份",
+        metaLabel: "2 步",
+        showTimer: true,
+        expandable: true,
+      },
+    });
+    expect(zhPlanRows.find((row) => row.id === "working-indicator-row")).toMatchObject({
+      kind: "working",
+      createdAt: null,
+      progress: {
+        label: "正在查看 Home.tsx",
+        active: reading.entry,
+        expandable: false,
+      },
+    });
+    const bottomRow = zhPlanRows.find((row) => row.id === "working-indicator-row");
+    expect(
+      bottomRow?.kind === "working" ? bottomRow.progress?.metaLabel : undefined,
+    ).toBeUndefined();
+    const hiddenStepRows = standard([user, passed, reading], {
+      activeTurnStartedAt: at(0),
+      showStepCount: false,
+    });
+    const hiddenStepBottom = hiddenStepRows.find((row) => row.id === "working-indicator-row");
+    expect(hiddenStepBottom).toMatchObject({
+      kind: "working",
+      createdAt: at(0),
+      progress: {
+        label: "Reading Home.tsx",
+        active: reading.entry,
+        showTimer: true,
+        expandable: true,
+      },
+    });
+    expect(
+      hiddenStepBottom?.kind === "working" ? hiddenStepBottom.progress?.metaLabel : undefined,
+    ).toBeUndefined();
+    if (update.kind !== "message") throw new Error("Expected message");
+    // 先启动工具再发播报消息（含 final_answer 或流式输出）时，运行中的工具不得被误清空。
+    const streamingReply: TimelineEntry = {
+      ...update,
+      id: "streaming-reply",
+      message: { ...update.message, id: MessageId.make("streaming-reply"), streaming: true },
+    };
+    expect(standard([user, reading, streamingReply]).at(-1)).toMatchObject({
+      kind: "working",
+      id: "working-indicator-row",
+      progress: {
+        label: "Reading Home.tsx",
+        active: reading.entry,
+      },
+    });
+    // 播报消息已输出完毕且仍在等待后台任务唤醒时，不退化为静止的查看过程行。
+    const settledMidTurnReply: TimelineEntry = {
+      ...update,
+      id: "settled-mid-reply",
+      projectedItem: {
+        position: 9,
+        visibility: "local",
+        sourceThreadId: ThreadId.make("test"),
+        sourceItemId: TurnItemId.make("settled-mid-reply"),
+        item: {
+          type: "assistant_message",
+          messageId: MessageId.make("settled-mid-reply"),
+          id: TurnItemId.make("settled-mid-reply"),
+          threadId: ThreadId.make("test"),
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 9,
+          status: "completed",
+          title: null,
+          text: "Waiting for background build.",
+          streaming: false,
+          phase: "final_answer",
+          startedAt: null,
+          completedAt: DateTime.makeUnsafe(at(12)),
+          updatedAt: DateTime.makeUnsafe(at(12)),
+        },
+      },
+    };
+    expect(standard([user, passed, settledMidTurnReply]).at(-1)).toMatchObject({
+      kind: "working",
+      id: "working-indicator-row",
+      progress: {
+        label: "Reviewing results",
+        active: "thinking",
+      },
+    });
+    // 无运行中工具且回复正在流式输出时，底部仍保持连续的实时 loading 状态行，避免消失与版面跳动。
+    expect(standard([user, passed, streamingReply]).at(-1)).toMatchObject({
+      kind: "working",
+      id: "working-indicator-row",
+      progress: {
+        label: "Streaming reply",
+        active: "thinking",
+      },
+    });
+    const { command: _readingCommand, ...thoughtBaseEntry } = reading.entry;
+    const liveThought: TimelineEntry = {
+      ...reading,
+      id: "live-thought",
+      entry: {
+        ...thoughtBaseEntry,
+        id: "live-thought",
+        itemType: "reasoning" as const,
+        tone: "thinking" as const,
+        detail:
+          "**Inspect plan structure**\nChecking docs.\n\n**Check offboarding guard**\nVerifying role rules",
+      },
+    };
+    expect(standard([user, passed, liveThought]).at(-1)).toMatchObject({
+      progress: {
+        label: "Check offboarding guard",
+        active: "thinking",
+      },
+    });
+    expect(latestThoughtHeadline("Let me check the tests")).toBeNull();
+    expect(
+      latestThoughtHeadline("Tracing specific span identifiers will confirm paths.", true),
+    ).toBeNull();
+    expect(latestThoughtHeadline("先核对目录结构。再梳理企业微信侧改动清单。", true)).toBe(
+      "再梳理企业微信侧改动清单",
+    );
+    const zhUser = message("帮我排查一下会话名称插件配置", "user", 0);
+    expect(standard([zhUser, passed, liveThought]).at(-1)).toMatchObject({
+      progress: {
+        label: "正在核对结果",
+        active: "thinking",
+      },
+    });
+    const zhThought: TimelineEntry = {
+      ...liveThought,
+      id: "zh-thought",
+      entry: {
+        ...liveThought.entry,
+        id: "zh-thought",
+        detail: "**核对 T3 配置与插件目录**\n正在定位会话命名技能。",
+      },
+    };
+    expect(standard([zhUser, passed, zhThought]).at(-1)).toMatchObject({
+      progress: {
+        label: "核对 T3 配置与插件目录",
+        active: "thinking",
+      },
+    });
+    for (const [command, label] of [
+      ["rg playwright src", "Searching code"],
+      ["cat /repo/playwright.config.ts", "Reading playwright.config.ts"],
+      ["vp test run src/home.test.ts", "Running tests"],
+      ["pnpm run build", "Building project"],
+      ["echo 'pytest --token example'", "Running command"],
+    ] as const) {
+      const tool = { ...reading, entry: { ...reading.entry, command } };
+      expect(standard([user, tool]).at(-1)).toMatchObject({ progress: { label } });
+    }
+    expect(standard(live, { localSummary: "expanded" }).map((row) => row.id)).toContain("step");
+    expect(standard([...live, message("steer", "user", 12, "steer")]).at(-1)).toMatchObject({
+      createdAt: null,
+      progress: { label: "Waiting for a response" },
+    });
+    expect(standard(live, { awaitingUser: "input" }).at(-1)).toMatchObject({
+      createdAt: null,
+      progress: { label: "Waiting for your input" },
+    });
+    expect(standard(live, { syncing: true }).map((row) => row.id)).toEqual(["user", "update"]);
+    expect(standard(live, { awaitingUser: "approval" }).at(-1)).toMatchObject({
+      createdAt: null,
+      progress: { label: "Waiting for approval" },
+    });
+    const approving = standard(live, {
+      pendingApprovalRequestIds: new Set([RuntimeRequestId.make("approve")]),
+    });
+    expect(approving.at(-1)).toMatchObject({ id: "update" });
+    expect(approving.some((row) => row.kind === "working" && row.progress?.active)).toBe(false);
+    expect(standard([user, step, passed]).find((row) => row.kind === "working")).toMatchObject({
+      progress: {
+        label: "Reviewing results",
+        active: "thinking",
+      },
+      createdAt: null,
+    });
     const retry = {
       ...failed,
       entry: {
@@ -3179,6 +3500,46 @@ describe("v2 run and attempt history", () => {
     ).toBe("Working");
     expect(summary([user, retry, passed], "collapsed")).toEqual(["user", "working-indicator-row"]);
     expect(summary([user, retry, passed], "expanded").length).toBeGreaterThan(2);
+    expect(standard([user, retry, passed]).map((row) => row.id)).toEqual([
+      "user",
+      "working-indicator-row",
+    ]);
+    const expandedRetryRows = standard([user, retry, passed], { localSummary: "expanded" });
+    expect(
+      expandedRetryRows.some(
+        (row) =>
+          row.kind === "work" &&
+          row.isExpandedToolGroup &&
+          row.groupedEntries.some((entry) => entry.id === retry.id),
+      ),
+    ).toBe(true);
+    expect(expandedRetryRows.some((row) => row.kind === "work" && !row.isExpandedToolGroup)).toBe(
+      false,
+    );
+    const historicalFailedRows = standard([user, retry, final], {
+      latestRun: ended,
+      isWorking: false,
+      localSummary: undefined,
+      expandedRunIds: new Set([runId]),
+    });
+    expect(historicalFailedRows.find((row) => row.kind === "work")).toMatchObject({
+      kind: "work",
+      isExpandedToolGroup: true,
+      groupedEntries: [retry.entry],
+    });
+    const recovered = { ...passed, entry: { ...passed.entry, command: retry.entry.command } };
+    expect(standard([user, retry, recovered]).map((row) => row.id)).toEqual([
+      "user",
+      "working-indicator-row",
+    ]);
+    expect(
+      standard([user, retry, recovered], { localSummary: "expanded" }).some(
+        (row) =>
+          row.kind === "work" &&
+          row.isExpandedToolGroup &&
+          row.groupedEntries.some((entry) => entry.id === retry.id),
+      ),
+    ).toBe(true);
     const thought = {
       ...failed,
       id: "thought",
@@ -3204,6 +3565,13 @@ describe("v2 run and attempt history", () => {
       entry: { ...failed.entry, itemType: "error" as const, tone: "error" as const },
     };
     expect(summary([user, retry, blocker], "collapsed")).toContain("blocker");
+    expect(standard([...live, blocker]).map((row) => row.id)).toContain("blocker");
+    expect(
+      standard([...live, blocker]).some((row) => row.kind === "working" && row.progress?.active),
+    ).toBe(false);
+    expect(
+      standard([user, step, passed, final], { latestRun: ended }).map((row) => row.id),
+    ).toEqual(["user", "turn-fold:turn-1", "final"]);
     expect(summary([user, step, passed, final], "collapsed", ended)).toContain("final");
     const [steer, answer] = [
       message("steer", "user", 4, "steer"),
@@ -3739,10 +4107,10 @@ it.each([
     expanded: true,
     ...(before === undefined ? {} : { deferredWorkItemIds: before }),
   };
-  const previous = computeStableMessagesTimelineRows([row], { result: [], byId: new Map() });
+  const previous = computeStableMessagesTimelineRows([row], []);
   const nextRow = { ...row, deferredWorkItemIds: after };
   const next = computeStableMessagesTimelineRows([nextRow], previous);
-  const fold = next.result[0];
+  const fold = next[0];
   expect(fold?.kind === "turn-fold" ? (fold.deferredWorkItemIds ?? []) : null).toEqual(after);
   expect(
     computeStableMessagesTimelineRows([{ ...nextRow, deferredWorkItemIds: [...after] }], next),
@@ -4068,6 +4436,12 @@ describe("streaming v2 row projection", () => {
       };
       let timeline = deriveTimelineEntriesFromVisibleTurnItemsWithState(timelineInput);
       let projection = deriveMessagesTimelineRowsWithState(rowsInput(timeline.entries));
+      const standard = () => ({
+        ...rowsInput(timeline.entries),
+        transcriptView: "standard" as const,
+        localSummary: "collapsed" as const,
+      });
+      let folded = deriveMessagesTimelineRowsWithState(standard());
       for (const [step, text] of ["Let me", "Let me check the tests"].entries()) {
         timelineInput = {
           visibleTurnItems: withStreamedText(
@@ -4081,6 +4455,10 @@ describe("streaming v2 row projection", () => {
         const previous = projection;
         timeline = deriveTimelineEntriesFromVisibleTurnItemsWithState(timelineInput, timeline);
         projection = deriveMessagesTimelineRowsWithState(rowsInput(timeline.entries), previous);
+        const previousFolded = folded;
+        folded = deriveMessagesTimelineRowsWithState(standard(), previousFolded);
+        expect(folded.rows).toEqual(deriveMessagesTimelineRows(standard()));
+        if (kind === "reasoning") expect(folded.rows).toBe(previousFolded.rows);
         expect(projection.rows).toEqual(
           deriveMessagesTimelineRows(
             rowsInput(deriveTimelineEntriesFromVisibleTurnItems(timelineInput)),
@@ -5364,5 +5742,197 @@ describe("shouldReleaseAnchoredEndForOverflow", () => {
         composerInset: 100,
       }),
     ).toBe(false);
+  });
+});
+
+describe("deriveTimelineLiveFollowBadge", () => {
+  it("returns active Chinese progress and step count while tools are running", () => {
+    const runId = RunId.make("run-badge-1");
+    const entries: TimelineEntry[] = [
+      {
+        id: "user-1",
+        kind: "message",
+        createdAt: "2026-12-24T17:00:00.000Z",
+        message: {
+          id: MessageId.make("user-1"),
+          role: "user",
+          text: "请帮我优化自动滚动体验",
+          createdAt: "2026-12-24T17:00:00.000Z",
+          updatedAt: "2026-12-24T17:00:00.000Z",
+          streaming: false,
+          runId,
+        },
+      },
+      {
+        id: "work-1",
+        kind: "work",
+        createdAt: "2026-12-24T17:00:01.000Z",
+        entry: {
+          id: "work-1",
+          runId,
+          createdAt: "2026-12-24T17:00:01.000Z",
+          label: "Read file",
+          tone: "tool",
+          itemType: "command_execution",
+          command: "cat a.ts",
+          toolLifecycleStatus: "completed",
+        },
+      },
+      {
+        id: "work-2",
+        kind: "work",
+        createdAt: "2026-12-24T17:00:02.000Z",
+        entry: {
+          id: "work-2",
+          runId,
+          createdAt: "2026-12-24T17:00:02.000Z",
+          label: "Running tests",
+          tone: "tool",
+          itemType: "command_execution",
+          command: "vp test",
+          toolLifecycleStatus: "inProgress",
+        },
+      },
+    ];
+    expect(
+      deriveTimelineLiveFollowBadge({
+        timelineEntries: entries,
+        latestRun: {
+          runId,
+          status: "running",
+          startedAt: "2026-12-24T17:00:00.000Z",
+          completedAt: null,
+        },
+        runningRunId: runId,
+        isWorking: true,
+        zh: true,
+      }),
+    ).toEqual({
+      label: "正在运行测试",
+      metaLabel: "2 步",
+      metaTone: "muted",
+      active: true,
+    });
+    expect(
+      deriveTimelineLiveFollowBadge({
+        timelineEntries: entries,
+        latestRun: {
+          runId,
+          status: "running",
+          startedAt: "2026-12-24T17:00:00.000Z",
+          completedAt: null,
+        },
+        runningRunId: runId,
+        isWorking: true,
+        showStepCount: false,
+        zh: true,
+      }),
+    ).toEqual({
+      label: "正在运行测试",
+      active: true,
+    });
+  });
+
+  it("shows streaming reply label when assistant text is streaming without active tools", () => {
+    const runId = RunId.make("run-badge-2");
+    const entries: TimelineEntry[] = [
+      {
+        id: "user-2",
+        kind: "message",
+        createdAt: "2026-12-24T17:00:00.000Z",
+        message: {
+          id: MessageId.make("user-2"),
+          role: "user",
+          text: "总结一下方案",
+          createdAt: "2026-12-24T17:00:00.000Z",
+          updatedAt: "2026-12-24T17:00:00.000Z",
+          streaming: false,
+          runId,
+        },
+      },
+      {
+        id: "assistant-2",
+        kind: "message",
+        createdAt: "2026-12-24T17:00:01.000Z",
+        message: {
+          id: MessageId.make("assistant-2"),
+          role: "assistant",
+          text: "这是流式回复内容",
+          createdAt: "2026-12-24T17:00:01.000Z",
+          updatedAt: "2026-12-24T17:00:01.000Z",
+          streaming: true,
+          runId,
+        },
+      },
+    ];
+    expect(
+      deriveTimelineLiveFollowBadge({
+        timelineEntries: entries,
+        latestRun: {
+          runId,
+          status: "running",
+          startedAt: "2026-12-24T17:00:00.000Z",
+          completedAt: null,
+        },
+        runningRunId: runId,
+        isWorking: true,
+        zh: true,
+      }),
+    ).toEqual({
+      label: "正在输出回复",
+      active: true,
+    });
+  });
+
+  it("shows unread new reply badge after completion and hides badge when idle without updates", () => {
+    expect(
+      deriveTimelineLiveFollowBadge({
+        timelineEntries: [],
+        latestRun: null,
+        isWorking: false,
+        hasUnreadBelow: true,
+        zh: true,
+      }),
+    ).toEqual({
+      label: "有新回复",
+      active: false,
+    });
+    expect(
+      deriveTimelineLiveFollowBadge({
+        timelineEntries: [],
+        latestRun: null,
+        isWorking: false,
+        hasUnreadBelow: false,
+        zh: true,
+      }),
+    ).toBeNull();
+    expect(
+      deriveTimelineLiveFollowBadge({
+        timelineEntries: [],
+        latestRun: null,
+        isWorking: true,
+        awaitingUser: "approval",
+        zh: true,
+      }),
+    ).toEqual({
+      label: "等待你确认",
+      active: false,
+    });
+  });
+});
+
+describe("advanceSmoothStreamLength", () => {
+  it("advances smoothly on small and large bursts without splitting surrogate pairs", () => {
+    const short = "你好世界";
+    expect(advanceSmoothStreamLength(0, short.length, short)).toBe(3);
+    expect(advanceSmoothStreamLength(3, short.length, short)).toBe(short.length);
+
+    const burst = "一".repeat(100);
+    expect(advanceSmoothStreamLength(0, burst.length, burst)).toBe(20);
+
+    const withEmoji = "ab😀cd";
+    // Index 2 is high surrogate of 😀; advancing 3 chars from 0 lands at index 3 (after high surrogate),
+    // so it must step past the low surrogate to index 4.
+    expect(advanceSmoothStreamLength(0, withEmoji.length, withEmoji)).toBe(4);
   });
 });

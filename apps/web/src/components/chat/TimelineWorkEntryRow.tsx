@@ -430,8 +430,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
-  const command =
-    LOCAL_CUSTOM_DESKTOP && groupView && !questionHeading ? workEntry.command : undefined;
+  const command = LOCAL_CUSTOM_DESKTOP && !questionHeading ? workEntry.command : undefined;
   const shellPath = command ? shellReadTarget(command, workspaceRoot) : null;
   const compactCommand = command ? compactCommandLabel(command, zh) : undefined;
   const commandStatus = !compactCommand
@@ -501,9 +500,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? groupView?.readDirectories?.get(readPath)
       : undefined;
   const inlineChevron =
-    groupedEdit ||
-    directory !== undefined ||
-    Boolean(compactCommand && !showFailedIndicator && !showWarningIndicator);
+    groupedEdit || directory !== undefined || Boolean(compactCommand && !showWarningIndicator);
   const viewedImage =
     viewedImagePath && threadRef
       ? resolveViewedImageAsset(viewedImagePath, {
@@ -602,6 +599,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   return (
     <WorkLogRow
       data-work-entry-id={workEntry.id}
+      data-work-last={groupView?.lastEntryId === workEntry.id ? "" : undefined}
       data-transcript-edit={edit ? "" : undefined}
       data-v2-item-type={workEntry.projectedItem?.item.type}
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
